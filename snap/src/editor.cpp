@@ -980,12 +980,13 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
           });
 
   // Hyprland sends a remade surface its enter at once. Should it never come,
-  // clicks and following must not stay held, and the pointer may have moved.
-  enterFallback_.setSingleShot(true);
-  enterFallback_.setInterval(500);
-  connect(&enterFallback_, &QTimer::timeout, this, [this] {
+  // clicks and following must not stay held. And while the overlay is up
+  // without the pointer, nothing says where the pointer goes.
+  pointerAway_.setInterval(500);
+  connect(&pointerAway_, &QTimer::timeout, this, [this] {
     queuedOffset_.reset();
-    askPointer();
+    if (isVisible() && canFollowPointer())
+      askPointer();
   });
   connect(&pointerWatcher_, &QFutureWatcher<std::optional<QPoint>>::finished,
           this, [this] {
@@ -3757,7 +3758,7 @@ bool CaptureEditor::moveToCapture(CaptureData capture) {
     show();
     setFocus(Qt::ActiveWindowFocusReason);
     queuedOffset_ = offset;
-    enterFallback_.start();
+    pointerAway_.start();
   }
   remapped_ = true;
   updatePointerCursor();
@@ -5090,9 +5091,21 @@ void CaptureEditor::keyReleaseEvent(QKeyEvent *event) {
   QWidget::keyReleaseEvent(event);
 }
 
+void CaptureEditor::showEvent(QShowEvent *event) {
+  QWidget::showEvent(event);
+  // The pointer may be gone before the overlay maps: no enter, and no leave.
+  if (layer_)
+    pointerAway_.start();
+}
+
+void CaptureEditor::hideEvent(QHideEvent *event) {
+  QWidget::hideEvent(event);
+  pointerAway_.stop();
+}
+
 void CaptureEditor::enterEvent(QEnterEvent *event) {
   QWidget::enterEvent(event);
-  enterFallback_.stop();
+  pointerAway_.stop();
   queuedOffset_.reset();
   if (phase_ != Phase::Select || dragging_)
     return;
@@ -5127,9 +5140,12 @@ void CaptureEditor::leaveEvent(QEvent *event) {
   QWidget::leaveEvent(event);
   update();
   // The overlay covers its monitor, so a pointer that left it is most likely
-  // on another one. Hyprland 0.57 and later send nothing more from there.
+  // on another one. Hyprland 0.57 and later send nothing more from there, nor
+  // from another overlay it may be on first, so pointerAway_ goes on asking.
   if (canFollowPointer())
     askPointer();
+  if (layer_ && isVisible())
+    pointerAway_.start();
 }
 
 CaptureEditor::LiveLayers

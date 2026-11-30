@@ -5,8 +5,9 @@
 #
 # STATE_DIR is one scripts/nested-hyprland.sh started. Two headless outputs are added beside
 # its own, away from the layout's origin and at different scales, and removed at the end.
-# The picker must open on the output under the pointer and stay there, then move when the
-# pointer goes to the other one. Both have broken without OmaCap changing: what Hyprland sends
+# The picker must open on the output under the pointer and stay there, move when the pointer
+# goes to the other one, and find a pointer that left while it was starting. The first two have
+# broken without OmaCap changing: what Hyprland sends
 # an overlay about a pointer on another monitor, and what Qt reports for a pointer entering
 # one, are outside every other test.
 set -euo pipefail
@@ -54,13 +55,25 @@ overlay_on() {
   hyprctl layers -j | jq -r 'to_entries[] | select([.value.levels[][] | .namespace] | index("omacap")) | .key' | paste -sd,
 }
 
+open_picker() {
+  env XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_STATE_HOME="$run/state" \
+    XDG_CACHE_HOME="$run/cache" TMPDIR="$run/tmp" OMACAP_RUNTIME_DIR="$run/runtime" \
+    QT_QPA_PLATFORM=wayland "$omacap" >"$run/log" 2>&1 &
+  picker=$!
+}
+# Waits up to 3 s for the picker to be on the output $1.
+lands_on() {
+  for _ in $(seq 60); do
+    [[ $(overlay_on) == "$1" ]] && return
+    sleep 0.05
+  done
+  return 1
+}
+
 # 900 px into PICKER-A. Counting A's origin twice puts that point at 4100, on PICKER-B, which is
 # where a picker that misreads the pointer's enter goes.
 pointer_to 2500 600
-env XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_STATE_HOME="$run/state" \
-  XDG_CACHE_HOME="$run/cache" TMPDIR="$run/tmp" OMACAP_RUNTIME_DIR="$run/runtime" \
-  QT_QPA_PLATFORM=wayland "$omacap" >"$run/log" 2>&1 &
-picker=$!
+open_picker
 seen=''
 last=''
 for _ in $(seq 60); do
@@ -73,11 +86,17 @@ done
 echo "The picker opened under the pointer, on an output away from the origin, and stayed."
 
 pointer_to 4200 800
-for _ in $(seq 60); do
-  [[ $(overlay_on) == PICKER-B ]] && break
-  sleep 0.05
-done
-now=$(overlay_on)
-[[ $now == PICKER-B ]] ||
-  { echo "FAIL: the pointer went to PICKER-B, the picker is on: ${now:-nothing}" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
+lands_on PICKER-B ||
+  { echo "FAIL: the pointer went to PICKER-B, the picker is on: $(overlay_on)" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
 echo "The picker followed the pointer to the next output, at another scale."
+
+# The pointer leaves as the picker starts. Whether that is before it looks for the focused
+# monitor, before its overlay appears (no enter, and no leave) or after, it ends up there.
+kill "$picker"
+wait "$picker" 2>/dev/null || true
+pointer_to 2500 600
+open_picker
+pointer_to 4200 800
+lands_on PICKER-B ||
+  { echo "FAIL: the pointer left for PICKER-B as the picker started, the picker is on: $(overlay_on)" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
+echo "The picker found a pointer that left while it was starting."

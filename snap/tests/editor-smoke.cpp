@@ -1,3 +1,4 @@
+#include <LayerShellQt/Window>
 #include <QCommandLineParser>
 #include <QPromise>
 /** @fileoverview Exercises capture editor behavior without a live compositor.
@@ -5765,18 +5766,46 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
       QFile file(askedPath);
       return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     };
+    // The capture that follows asks for more; the order is what matters.
+    const auto followed = [&asked] {
+      const QByteArray requests = asked();
+      return requests.startsWith("cursorpos\n") && requests.contains("monitors\n");
+    };
     QElapsedTimer waited;
     waited.start();
-    while (asked() != "cursorpos\nmonitors\n" && waited.elapsed() < 10000)
+    while (!followed() && waited.elapsed() < 10000)
       application.processEvents(QEventLoop::AllEvents, 10);
     const QByteArray requests = asked();
     while (left.followingPointerForTest() && waited.elapsed() < 20000)
       application.processEvents(QEventLoop::AllEvents, 10);
     left.close();
-    if (requests != "cursorpos\nmonitors\n") {
+    if (!followed()) {
       error = QStringLiteral("A leave asked Hyprland for '%1', not the pointer "
                              "and then its monitor")
                   .arg(QString::fromUtf8(requests).simplified());
+      return false;
+    }
+
+    // A layer overlay that never gets the pointer, because it left before the
+    // overlay appeared, hears nothing at all and asks by itself.
+    CaptureEditor unvisited(capture, CaptureEditor::CaptureMode::Region);
+    unvisited.setSuppressSnapshots(true);
+    unvisited.resize(400, 300);
+    unvisited.winId();
+    unvisited.setLayerWindow(LayerShellQt::Window::get(unvisited.windowHandle()));
+    QFile::remove(askedPath);
+    unvisited.show();
+    for (waited.restart(); !followed() && waited.elapsed() < 10000;)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    const QByteArray unprompted = asked();
+    while (unvisited.followingPointerForTest() && waited.elapsed() < 20000)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    unvisited.close();
+    if (!followed()) {
+      error = QStringLiteral("An overlay the pointer never entered asked "
+                             "Hyprland for '%1', not the pointer and then its "
+                             "monitor")
+                  .arg(QString::fromUtf8(unprompted).simplified());
       return false;
     }
   }

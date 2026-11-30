@@ -169,6 +169,8 @@ protected:
   void keyPressEvent(QKeyEvent *event) override;
   bool focusNextPrevChild(bool next) override;
   void keyReleaseEvent(QKeyEvent *event) override;
+  void showEvent(QShowEvent *event) override;
+  void hideEvent(QHideEvent *event) override;
   void enterEvent(QEnterEvent *event) override;
   void leaveEvent(QEvent *event) override;
   void mouseMoveEvent(QMouseEvent *event) override;
@@ -1066,8 +1068,11 @@ private:
   // From moveToCapture() until the new surface's pointer enter: what turns a
   // position on the previous monitor's surface into one on this monitor.
   std::optional<QPointF> queuedOffset_;
-  // Ends the wait for that enter if it never comes.
-  QTimer enterFallback_;
+  // Runs while a layer overlay is up without the pointer: from being shown,
+  // moved or left until the pointer enters. Each tick asks Hyprland where the
+  // pointer is (askPointer()), which nothing else says, and the first one
+  // after a move ends the wait for that enter if it never comes.
+  QTimer pointerAway_;
   // Whether the surface has moved monitors; its enter positions go unused since.
   bool remapped_ = false;
   // `hyprctl cursorpos`, asked when the pointer enters or leaves the overlay,

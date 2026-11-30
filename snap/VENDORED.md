@@ -59,11 +59,13 @@ exports and spotlight sampling cannot disagree.
 - The picker follows the pointer to another monitor until something is picked
   (`CaptureEditor::followPointer()`). Hyprland 0.57 and later send the overlay
   a leave when the pointer goes to another monitor and nothing from there, so
-  the leave asks `hyprctl cursorpos` where it went. Earlier ones gave an
-  exclusive overlay the pointer's motion and presses on other monitors too, at
-  positions outside it. Either way that monitor is captured on a worker, then
-  the layer surface is recreated on its output; presses there are ignored. A
-  monitor that fails is not tried again in that pick.
+  the leave asks `hyprctl cursorpos` where it went, and the overlay goes on
+  asking twice a second for as long as it is up without the pointer: it may
+  have left before the overlay appeared, or by way of another overlay. Earlier
+  ones gave an exclusive overlay the pointer's motion and presses on other
+  monitors too, at positions outside it. Either way that monitor is captured
+  on a worker, then the layer surface is recreated on its output; presses
+  there are ignored. A monitor that fails is not tried again in that pick.
 - A pointer enter never moves the picker by its own position. Which of Qt's
   two positions for a layer surface's enter holds the surface's own coordinates
   has differed between desktops, and the wrong one, on a monitor away from the
