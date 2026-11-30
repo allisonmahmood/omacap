@@ -50,11 +50,15 @@ QImage readFrame(QProcess &p, int w, int h) {
     return QImage(reinterpret_cast<const uchar *>(b.constData()), w, h, QImage::Format_RGBA8888)
         .copy();
 }
-bool mono(const QString &path) {
+// An audio file's channel count. A guess would change how loud a mono track comes out.
+int channels(const QString &path) {
     QProcess p;
     p.start("ffprobe", {"-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
                         "-of", "csv=p=0", path});
-    return p.waitForFinished(15000) && p.readAllStandardOutput().trimmed() == "1";
+    const int count = p.waitForFinished(15000) ? p.readAllStandardOutput().trimmed().toInt() : 0;
+    if (count < 1)
+        throw std::runtime_error("Could not read an audio track");
+    return count;
 }
 void event(const QJsonObject &o) {
     QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
@@ -268,7 +272,7 @@ int exportRecording(const QString &jobPath) {
                 // would lower it by 3 dB.
                 filters << segments.join("") + QString("concat=n=%1:v=0:a=1,%2[%3]")
                                                    .arg(segments.size())
-                                                   .arg(mono(inputs[i])
+                                                   .arg(channels(inputs[i]) == 1
                                                             ? "pan=stereo|c0=c0|c1=c0"
                                                             : "aformat=channel_layouts=stereo",
                                                         mix);
