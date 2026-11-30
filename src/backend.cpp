@@ -686,6 +686,18 @@ void Backend::presentScreen(const QVideoFrame &v) {
                 applySeek();
             return;
         }
+        // Qt keeps a frame that ends exactly at the time asked for, and the frame for that
+        // time is the one after it, as in the export. Since FFmpeg 9.1 a recording's frames
+        // end where the next starts, so a seek to a frame's first millisecond got the frame
+        // before. Playback shows the next one by itself, and a second seek as it starts
+        // leaves Qt reporting the media as not buffered.
+        if (!playing() && v.endTime() > v.startTime() && v.endTime() <= seekTarget * 1000 &&
+            seekTarget < screenSeekEnd) {
+            seekInFlight = true;
+            seekTimeout.start();
+            screen.setPosition(++seekTarget);
+            return;
+        }
         seeking = false;
         m_position = appliedSeek;
         presentationClock.restart();
@@ -786,13 +798,13 @@ void Backend::applySeek() {
     seeking = seekInFlight = true;
     appliedSeek = pendingSeek;
     seekTimeout.start();
-    const auto target =
+    seekTarget =
         std::clamp(qRound64(std::max(0., state.sourceTime(appliedSeek) - screenStart) * 1000), 0LL,
                    screenSeekEnd);
-    if (screen.position() == target && screenSink.videoFrame().isValid()) {
+    if (screen.position() == seekTarget && screenSink.videoFrame().isValid()) {
         presentScreen(screenSink.videoFrame());
     } else
-        screen.setPosition(target);
+        screen.setPosition(seekTarget);
     syncPlayers(true);
 }
 void Backend::seek(double t) {

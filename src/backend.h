@@ -200,7 +200,8 @@ class Backend : public QObject {
     void runExporter(const QJsonObject &job);
     void ready();
     void openPlayers();
-    qint64 screenSeekEnd = 0;
+    // The screen player's last seekable millisecond, and the one the seek in flight asked for.
+    qint64 screenSeekEnd = 0, seekTarget = 0;
     // Copies the Omarchy wallpaper into the session and calls `done` with the copy, so the
     // edit keeps its background when the wallpaper changes. At once for formats Qt reads.
     void snapshotWallpaper(const std::function<void(const QString &)> &done);
