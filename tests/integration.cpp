@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 #include <cmath>
 #include <ctime>
@@ -1195,6 +1196,9 @@ class Integration : public QObject {
             b.setValue("windowOpacity", .45);
             b.seek(style.sample);
             QTRY_VERIFY_WITH_TIMEOUT(!b.seeking, 3000);
+            // A sample is a source frame's first millisecond, where the frame before it ends.
+            QVERIFY2(std::abs(b.presentedSource - style.sample) < .001,
+                     qPrintable(QString::number(b.presentedSource)));
             QTest::qWait(100);
             auto grab = composition->grabToImage(QSize(1920, 1080));
             QVERIFY(grab);
@@ -1310,6 +1314,17 @@ class Integration : public QObject {
                       30, 18);
         QTRY_COMPARE_WITH_TIMEOUT(b.phase(), QString("editor"), 30000);
         QVERIFY2(QFileInfo("tests/out/delayed-export.mp4").size() > 1000, qPrintable(b.message()));
+        // The microphone is mono, and on both sides of the export at its own level: the
+        // fixture's pulses peak at 0.3.
+        QProcess right;
+        right.start("ffmpeg", {"-v", "error", "-i", "tests/out/delayed-export.mp4", "-af",
+                               "pan=mono|c0=c1", "-f", "s16le", "-"});
+        QVERIFY(right.waitForFinished(15000));
+        const QByteArray sound = right.readAllStandardOutput();
+        int peak = 0;
+        for (qsizetype i = 0; i + 1 < sound.size(); i += 2)
+            peak = std::max(peak, std::abs(int(qFromLittleEndian<qint16>(sound.constData() + i))));
+        QVERIFY2(std::abs(peak / 32768. - .3) < .04, qPrintable(QString::number(peak / 32768.)));
         b.discard();
     }
     void recovery() {

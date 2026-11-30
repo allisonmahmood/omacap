@@ -44,6 +44,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 ## Gotchas no config confesses
 
 - What the picker hears about the pointer is not a contract. Hyprland 0.57 stopped sending an exclusive overlay the pointer's motion on other monitors, and the position Qt gives for a pointer entering a layer surface has been read wrongly once already. The picker asks `hyprctl cursorpos`; a smoke test that feeds it events proves only what the events assumed.
+- FFmpeg moves under the exporter and the preview. 9.1's AAC encoder never finishes one channel at 192 kb/s that starts in silence, and its Matroska reader made each frame end where the next starts, which changed the frame Qt shows at a seek. The exporter waits for FFmpeg without a timeout, so an encoder that spins is an export that never ends, and the tests that export are what catch it.
 - Encoders may restamp buffers. `nvh264enc` and every gst-libav encoder start at 1000 hours; `vp8enc` keeps the input's time. Code after an encoder reads capture time from running time (`captured()` in `scripts/capture.py`).
 - The exporter needs Xwayland, and finds it by the socket file `/tmp/.X11-unix/X0`. If that file is gone, every export fails with "No OpenGL context" while the X server is still running. `doctor.sh` detects it and prints the repair.
 - An agent's shell may carry `LD_LIBRARY_PATH` from an AppImage, which breaks system binaries such as `hyprctl`. Unset it.

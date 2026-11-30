@@ -50,6 +50,12 @@ QImage readFrame(QProcess &p, int w, int h) {
     return QImage(reinterpret_cast<const uchar *>(b.constData()), w, h, QImage::Format_RGBA8888)
         .copy();
 }
+bool mono(const QString &path) {
+    QProcess p;
+    p.start("ffprobe", {"-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+                        "-of", "csv=p=0", path});
+    return p.waitForFinished(15000) && p.readAllStandardOutput().trimmed() == "1";
+}
 void event(const QJsonObject &o) {
     QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
     fwrite(b.constData(), 1, b.size(), stdout);
@@ -255,8 +261,17 @@ int exportRecording(const QString &jobPath) {
                     segments << "[" + label + "]";
                 }
                 QString mix = QString("track%1").arg(i);
-                filters << segments.join("") +
-                               QString("concat=n=%1:v=0:a=1[%2]").arg(segments.size()).arg(mix);
+                // Every track becomes stereo. amix takes its first input's layout, so a mono
+                // microphone made the whole mix mono, desktop audio included, and FFmpeg 9.1's
+                // AAC encoder never finishes one channel at 192 kb/s that starts in silence.
+                // pan puts a mono track on both sides at its own level; FFmpeg's own upmix
+                // would lower it by 3 dB.
+                filters << segments.join("") + QString("concat=n=%1:v=0:a=1,%2[%3]")
+                                                   .arg(segments.size())
+                                                   .arg(mono(inputs[i])
+                                                            ? "pan=stereo|c0=c0|c1=c0"
+                                                            : "aformat=channel_layouts=stereo",
+                                                        mix);
                 mixes << "[" + mix + "]";
             }
             filters << mixes.join("") + QString("amix=inputs=%1:normalize=0,alimiter=limit=0.95:"
