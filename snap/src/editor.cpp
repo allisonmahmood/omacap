@@ -985,7 +985,7 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
   enterFallback_.setInterval(500);
   connect(&enterFallback_, &QTimer::timeout, this, [this] {
     queuedOffset_.reset();
-    followPointer();
+    askPointer();
   });
   connect(&pointerWatcher_, &QFutureWatcher<std::optional<QPoint>>::finished,
           this, [this] {
@@ -3698,6 +3698,11 @@ bool CaptureEditor::onThisMonitor(QPointF point) const {
          point.y() < height();
 }
 
+void CaptureEditor::askPointer() {
+  pointerProbeSerial_ = motionSerial_;
+  pointerWatcher_.setFuture(QtConcurrent::run(&probePointer));
+}
+
 void CaptureEditor::followPointer() {
   // following_, not the watcher: a finished job's notification may still be
   // queued, and setFuture() would drop it. A move waits for its surface's
@@ -5094,21 +5099,17 @@ void CaptureEditor::enterEvent(QEnterEvent *event) {
   const QRegion oldVisual = pointerMotionRegion(cursor_);
   const int oldHoveredWindow = hoveredWindow_;
   // The constructor runs before Wayland gives the overlay pointer focus.
-  // Entry carries the current local position, without needing a mouse move.
-  // QtWayland reports a new layer surface's own coordinates as global ones,
-  // and position() takes this widget's monitor origin off them. Once the
-  // surface has moved monitors neither is right, so cursor_, converted from
-  // the last motion by moveToCapture(), stands until Hyprland answers.
-  if (!remapped_) {
-    cursor_ = event->globalPosition();
-    if (!onThisMonitor(cursor_))
-      followPointer(); // it moved on before the overlay appeared
-  } else {
-    // Hyprland maps the surface without a motion, so where the pointer went
-    // while it was remade comes from Hyprland itself.
-    pointerProbeSerial_ = motionSerial_;
-    pointerWatcher_.setFuture(QtConcurrent::run(&probePointer));
-  }
+  // Entry carries the current position, without needing a mouse move, but
+  // nothing to change monitors on: whether position() or globalPosition()
+  // holds the surface's own coordinates has differed between desktops, and
+  // the wrong one, on a monitor away from the layout's origin, is a point on
+  // another monitor. Hyprland says where the pointer is, and whether it moved
+  // on before the overlay appeared; position() stands until it answers. Once
+  // the surface has moved monitors, cursor_, converted from the last motion
+  // by moveToCapture(), stands instead.
+  if (!remapped_)
+    cursor_ = event->position();
+  askPointer();
   if (capturePending_)
     return;
   trackRecentsHover();
@@ -5125,6 +5126,10 @@ void CaptureEditor::leaveEvent(QEvent *event) {
   highlighterPreview_.reset();
   QWidget::leaveEvent(event);
   update();
+  // The overlay covers its monitor, so a pointer that left it is most likely
+  // on another one. Hyprland 0.57 and later send nothing more from there.
+  if (canFollowPointer())
+    askPointer();
 }
 
 CaptureEditor::LiveLayers
@@ -5576,8 +5581,9 @@ void CaptureEditor::mouseMoveEvent(QMouseEvent *event) {
   // Motion Qt queued from the surface on the previous monitor is relative to it.
   cursor_ = event->position() + queuedOffset_.value_or(QPointF());
   ++motionSerial_;
-  // Hyprland goes on sending an exclusive overlay the pointer's motion once it
-  // is on another monitor, at positions outside the overlay.
+  // Before 0.57, Hyprland went on sending an exclusive overlay the pointer's
+  // motion once it was on another monitor, at positions outside the overlay.
+  // Since then the overlay gets a leave instead (leaveEvent()).
   if (!onThisMonitor(cursor_))
     followPointer();
   if (phase_ == Phase::Export)
@@ -6007,8 +6013,8 @@ void CaptureEditor::mousePressEvent(QMouseEvent *event) {
   }
   if (event->button() != Qt::LeftButton)
     return;
-  // Hyprland hands this overlay presses on other monitors too, outside it (see
-  // mouseMoveEvent). While picking, they must not pick here.
+  // Before 0.57, Hyprland handed this overlay presses on other monitors too,
+  // outside it (see mouseMoveEvent). While picking, they must not pick here.
   if ((phase_ == Phase::Select || phase_ == Phase::Record) &&
       (queuedOffset_ || !onThisMonitor(event->position())))
     return;

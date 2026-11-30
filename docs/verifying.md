@@ -8,7 +8,7 @@ Passing tests are not proof that OmaCap records. 0.2.0 shipped with every check 
 | --- | --- | --- | --- |
 | Tests | `./scripts/test.sh` | The recorder's cut on every encoder path, editing, preview against export, with synthetic sources | Hyprland, the portal, a hardware encoder you don't have |
 | CI | every PR, every night, every release | The same on Omarchy stable and on current Arch, then the package installed in a fresh container: the editor opens and the exporter renders a blurred camera | The same; it runs in containers |
-| Desktop | `./scripts/verify-desktop.sh PACKAGE_OR_BINARY` | A recording through the real portal with the encoder this machine records with, display changes mid-recording, exports through this session's display | Your real camera and microphone, the picker on your own session |
+| Desktop | `./scripts/verify-desktop.sh PACKAGE_OR_BINARY` | A recording through the real portal with the encoder this machine records with, display changes mid-recording, the screenshot picker opening on and following the pointer across monitors, exports through this session's display | Your real camera and microphone, the picker on your own session |
 
 The nightly run exists because OmaCap breaks without changing: a dependency update did it twice in one week. When it fails it opens an issue.
 
@@ -23,7 +23,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 | `scripts/capture.py`, `src/recorder*`, `src/recording-*` | Desktop. The encoder, the portal and Hyprland's answers are all outside CI. |
 | `src/exporter.cpp`, `src/background-blur.*`, `models/` | Tests, plus `tests/packaged-export.sh` on the packaged binary (CI does this). Desktop if the OpenGL setup changed. |
 | `packaging/`, `CMakeLists.txt`, a new dependency | CI's fresh-container install. A dependency missing from `PKGBUILD.in` only shows there. |
-| `snap/`, the picker, the screenshot editor | `build/snap/omasnap-smoke`. The picker on a real session is checked by hand. |
+| `snap/`, the picker, the screenshot editor | `build/snap/omasnap-smoke`. Desktop if the picker's pointer, monitor or layer-surface handling changed: `tests/picker-nested.sh` runs it on two monitors in the nested Hyprland. The picker on a real session is checked by hand. |
 | `qml/`, the video editor | Tests: the preview is compared with the export. |
 | A release | `./scripts/verify-release.sh --publish VERSION`, see [Releasing](releasing.md). Never publish a draft that hasn't passed it. |
 
@@ -43,6 +43,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 
 ## Gotchas no config confesses
 
+- What the picker hears about the pointer is not a contract. Hyprland 0.57 stopped sending an exclusive overlay the pointer's motion on other monitors, and the position Qt gives for a pointer entering a layer surface has been read wrongly once already. The picker asks `hyprctl cursorpos`; a smoke test that feeds it events proves only what the events assumed.
 - Encoders may restamp buffers. `nvh264enc` and every gst-libav encoder start at 1000 hours; `vp8enc` keeps the input's time. Code after an encoder reads capture time from running time (`captured()` in `scripts/capture.py`).
 - The exporter needs Xwayland, and finds it by the socket file `/tmp/.X11-unix/X0`. If that file is gone, every export fails with "No OpenGL context" while the X server is still running. `doctor.sh` detects it and prints the repair.
 - An agent's shell may carry `LD_LIBRARY_PATH` from an AppImage, which breaks system binaries such as `hyprctl`. Unset it.

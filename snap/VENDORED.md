@@ -57,15 +57,20 @@ exports and spotlight sampling cannot disagree.
 ### Picker and key guide
 
 - The picker follows the pointer to another monitor until something is picked
-  (`CaptureEditor::followPointer()`). Hyprland gives an exclusive overlay the
-  pointer's motion and presses on other monitors too, at positions outside it:
-  motion there captures that monitor on a worker, then the layer surface is
-  recreated on its output; presses there are ignored. A monitor that fails is
-  not tried again in that pick.
-- A new layer surface's pointer enter is read from its global position, which
-  QtWayland fills with the surface's own coordinates; Qt's mapped position is
-  off by the monitor's origin, which on a monitor away from the layout's origin
-  misplaced the crosshair until the first motion.
+  (`CaptureEditor::followPointer()`). Hyprland 0.57 and later send the overlay
+  a leave when the pointer goes to another monitor and nothing from there, so
+  the leave asks `hyprctl cursorpos` where it went. Earlier ones gave an
+  exclusive overlay the pointer's motion and presses on other monitors too, at
+  positions outside it. Either way that monitor is captured on a worker, then
+  the layer surface is recreated on its output; presses there are ignored. A
+  monitor that fails is not tried again in that pick.
+- A pointer enter never moves the picker by its own position. Which of Qt's
+  two positions for a layer surface's enter holds the surface's own coordinates
+  has differed between desktops, and the wrong one, on a monitor away from the
+  layout's origin, is a point on another monitor: the picker opened under the
+  pointer and left for the monitor to its right. The enter asks
+  `hyprctl cursorpos` instead, and shows the crosshair at the event's local
+  position until the answer.
 - The key guide starts folded; `?` or its header opens it.
 
 ### Record mode and recordings
