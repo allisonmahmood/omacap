@@ -87,12 +87,16 @@ public:
   /**
    * Moves the picker to the monitor under the pointer, when that is another
    * one and nothing has been picked yet: that monitor is captured on a worker,
-   * then the overlay reopens there with it. Pointer motion outside the overlay
-   * calls it.
+   * then the overlay reopens there with it. The pointer leaving the overlay
+   * leads to it: through askPointer() on Hyprland 0.57 and later, which send a
+   * leave, and through motion outside the overlay before that.
    */
   void followPointer();
   /// Whether a followPointer() capture is in flight. Test accessor.
   [[nodiscard]] bool followingPointerForTest() const { return following_; }
+  /// Whether Hyprland has been asked for the pointer and the answer is not
+  /// yet handled. Test accessor.
+  [[nodiscard]] bool askingPointerForTest() const { return asking_; }
   /**
    * Blocks until the in-flight snapshot persistence has drained, letting the
    * event loop run meanwhile. Returns whether the last write succeeded.
@@ -168,6 +172,8 @@ protected:
   void keyPressEvent(QKeyEvent *event) override;
   bool focusNextPrevChild(bool next) override;
   void keyReleaseEvent(QKeyEvent *event) override;
+  void showEvent(QShowEvent *event) override;
+  void hideEvent(QHideEvent *event) override;
   void enterEvent(QEnterEvent *event) override;
   void leaveEvent(QEvent *event) override;
   void mouseMoveEvent(QMouseEvent *event) override;
@@ -1065,18 +1071,27 @@ private:
   // From moveToCapture() until the new surface's pointer enter: what turns a
   // position on the previous monitor's surface into one on this monitor.
   std::optional<QPointF> queuedOffset_;
-  // Ends the wait for that enter if it never comes.
-  QTimer enterFallback_;
-  // Whether the surface has moved monitors; its enter positions are off since.
+  // Runs while a layer overlay is up without the pointer: from being shown,
+  // moved or left until the pointer enters. Each tick asks Hyprland where the
+  // pointer is (askPointer()), which nothing else says, and the first one
+  // after a move ends the wait for that enter if it never comes.
+  QTimer pointerAway_;
+  // Whether the surface has moved monitors; its enter positions go unused since.
   bool remapped_ = false;
-  // `hyprctl cursorpos` after a moved surface's enter, used unless a motion
-  // (motionSerial_) has come since it was asked (pointerProbeSerial_).
+  // `hyprctl cursorpos`, asked when the pointer enters or leaves the overlay,
+  // used unless a motion (motionSerial_) has come since it was asked
+  // (pointerProbeSerial_).
   QFutureWatcher<std::optional<QPoint>> pointerWatcher_;
   quint64 motionSerial_ = 0;
   quint64 pointerProbeSerial_ = 0;
+  // From askPointer() until its answer is handled.
+  bool asking_ = false;
   /// Whether `point` (widget coordinates) is on this overlay's monitor.
   [[nodiscard]] bool onThisMonitor(QPointF point) const;
   [[nodiscard]] bool canFollowPointer() const;
+  /// Asks Hyprland where the pointer is, on a worker. The answer becomes
+  /// cursor_ and, on another monitor, is followed.
+  void askPointer();
   /// The pointer in Hyprland's layout coordinates.
   [[nodiscard]] QPoint pointerOnLayout() const;
   /// False, changing nothing, when Qt has no screen for the capture's monitor.

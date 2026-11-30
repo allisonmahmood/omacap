@@ -1,3 +1,4 @@
+#include <LayerShellQt/Window>
 #include <QCommandLineParser>
 #include <QPromise>
 /** @fileoverview Exercises capture editor behavior without a live compositor.
@@ -5652,9 +5653,10 @@ bool runCutToolSmoke(QApplication &application, QString &error) {
   return true;
 }
 
-// Pointer motion outside the picker looks for the monitor it is on, unless a
-// pick is under way, and a click there picks nothing. Moving the overlay needs
-// a named screen, which offscreen lacks.
+// The pointer leaving the picker looks for the monitor it is on, unless a pick
+// is under way, and a click there picks nothing. Hyprland 0.57 and later tell
+// the picker with a leave, earlier ones with motion outside it. Moving the
+// overlay needs a named screen, which offscreen lacks.
 bool runFollowPointerSmoke(QApplication &application, QString &error) {
   QTemporaryDir commands;
   if (!commands.isValid()) {
@@ -5665,7 +5667,10 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
   if (!hyprctl.open(QIODevice::WriteOnly) ||
       hyprctl.write(
           "#!/usr/bin/env bash\n"
+          "echo $1 >>\"$0.asked\"\n"
           "case $1 in\n"
+          "  cursorpos) cat \"$0.pointer\" 2>/dev/null ||"
+          " echo '{\"x\":450,\"y\":100}' ;;\n"
           "  monitors) echo '[{\"focused\":true,\"scale\":1,\"width\":400,"
           "\"height\":300,\"transform\":0,\"name\":\"FIRST\",\"x\":0,\"y\":0,"
           "\"activeWorkspace\":{\"id\":1}},{\"focused\":false,\"scale\":2,"
@@ -5743,6 +5748,167 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
     smart.close();
     if (picked) {
       error = QStringLiteral("A click on another monitor picked on this one");
+      return false;
+    }
+  }
+  {
+    // A leave says only that the pointer is gone: Hyprland is asked where to,
+    // then for the monitor there.
+    CaptureEditor left(capture, CaptureEditor::CaptureMode::Region);
+    left.setSuppressSnapshots(true);
+    left.resize(400, 300);
+    left.show();
+    const QString askedPath = hyprctl.fileName() + QStringLiteral(".asked");
+    QFile::remove(askedPath);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&left, &leave);
+    const auto asked = [&askedPath] {
+      QFile file(askedPath);
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    // The capture that follows asks for more; the order is what matters.
+    const auto followed = [&asked] {
+      const QByteArray requests = asked();
+      return requests.startsWith("cursorpos\n") && requests.contains("monitors\n");
+    };
+    QElapsedTimer waited;
+    waited.start();
+    while (!followed() && waited.elapsed() < 10000)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    const QByteArray requests = asked();
+    while (left.followingPointerForTest() && waited.elapsed() < 20000)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    left.close();
+    if (!followed()) {
+      error = QStringLiteral("A leave asked Hyprland for '%1', not the pointer "
+                             "and then its monitor")
+                  .arg(QString::fromUtf8(requests).simplified());
+      return false;
+    }
+
+    // A layer overlay that never gets the pointer, because it left before the
+    // overlay appeared, hears nothing at all and asks by itself.
+    CaptureEditor unvisited(capture, CaptureEditor::CaptureMode::Region);
+    unvisited.setSuppressSnapshots(true);
+    unvisited.resize(400, 300);
+    unvisited.winId();
+    unvisited.setLayerWindow(LayerShellQt::Window::get(unvisited.windowHandle()));
+    QFile::remove(askedPath);
+    unvisited.show();
+    for (waited.restart(); !followed() && waited.elapsed() < 10000;)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    const QByteArray unprompted = asked();
+    while (unvisited.followingPointerForTest() && waited.elapsed() < 20000)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    unvisited.close();
+    if (!followed()) {
+      error = QStringLiteral("An overlay the pointer never entered asked "
+                             "Hyprland for '%1', not the pointer and then its "
+                             "monitor")
+                  .arg(QString::fromUtf8(unprompted).simplified());
+      return false;
+    }
+  }
+  {
+    // The pointer entering the overlay it opened under is on this monitor,
+    // whatever its position looks like against the wrong origin: on a monitor
+    // at x 100, local 150 is global 250, past this overlay's 160 columns.
+    CaptureData aside = capture;
+    aside.monitor.name = QStringLiteral("ASIDE");
+    aside.monitor.geometry = {100, 0, 160, 120};
+    CaptureEditor entered(aside, CaptureEditor::CaptureMode::Region);
+    entered.setSuppressSnapshots(true);
+    entered.resize(160, 120);
+    entered.show();
+    const QString askedPath = hyprctl.fileName() + QStringLiteral(".asked");
+    QFile pointer(hyprctl.fileName() + QStringLiteral(".pointer"));
+    if (!pointer.open(QIODevice::WriteOnly) ||
+        pointer.write("{\"x\":250,\"y\":50}\n") < 0) {
+      error = QStringLiteral("Could not place the follow-pointer pointer");
+      return false;
+    }
+    pointer.close();
+    QFile::remove(askedPath);
+    QEnterEvent enter({150, 50}, {150, 50}, {250, 50});
+    QApplication::sendEvent(&entered, &enter);
+    // A follow starts in the enter or as Hyprland's answer is handled, and
+    // asks for the monitor before it ends: one of the two shows afterwards.
+    bool followed = entered.followingPointerForTest();
+    QElapsedTimer waited;
+    waited.start();
+    while (entered.askingPointerForTest() && waited.elapsed() < 10000)
+      application.processEvents(QEventLoop::AllEvents, 10);
+    const bool answered = !entered.askingPointerForTest();
+    followed = followed || entered.followingPointerForTest();
+    QFile asked(askedPath);
+    const QByteArray requests =
+        asked.open(QIODevice::ReadOnly) ? asked.readAll() : QByteArray();
+    entered.close();
+    pointer.remove();
+    if (!answered) {
+      error = QStringLiteral("Hyprland's answer to an enter was never handled");
+      return false;
+    }
+    if (followed || requests != "cursorpos\n") {
+      error = QStringLiteral("The pointer entering its own monitor's picker "
+                             "was followed elsewhere (asked Hyprland for '%1')")
+                  .arg(QString::fromUtf8(requests).simplified());
+      return false;
+    }
+  }
+  {
+    // Hyprland's answers must not undo a window chosen with the keyboard
+    // while the pointer rests where it was.
+    CaptureData windowed = capture;
+    windowed.windows = {{QRect(20, 20, 150, 200), QStringLiteral("w1"),
+                         QStringLiteral("first"), QStringLiteral("test-app")},
+                        {QRect(220, 20, 160, 210), QStringLiteral("w2"),
+                         QStringLiteral("second"), QStringLiteral("test-app")}};
+    CaptureEditor stepped(windowed, CaptureEditor::CaptureMode::Window);
+    stepped.setSuppressSnapshots(true);
+    stepped.resize(400, 300);
+    stepped.show();
+    QFile pointer(hyprctl.fileName() + QStringLiteral(".pointer"));
+    if (!pointer.open(QIODevice::WriteOnly) ||
+        pointer.write("{\"x\":60,\"y\":60}\n") < 0) {
+      error = QStringLiteral("Could not place the resting pointer");
+      return false;
+    }
+    pointer.close();
+    // Whether the event just sent asked Hyprland and the answer was handled.
+    const auto answered = [&] {
+      const bool asked = stepped.askingPointerForTest();
+      QElapsedTimer waited;
+      waited.start();
+      while (stepped.askingPointerForTest() && waited.elapsed() < 10000)
+        application.processEvents(QEventLoop::AllEvents, 10);
+      return asked && !stepped.askingPointerForTest();
+    };
+    QEnterEvent enter({60, 60}, {60, 60}, {60, 60});
+    QApplication::sendEvent(&stepped, &enter);
+    const bool enterAnswered = answered();
+    const QString under = stepped.measurementText();
+    QTest::keyClick(&stepped, Qt::Key_Right, Qt::MetaModifier);
+    const QString chosen = stepped.measurementText();
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&stepped, &leave);
+    const bool leaveAnswered = answered();
+    const QString kept = stepped.measurementText();
+    stepped.close();
+    pointer.remove();
+    if (!enterAnswered || !leaveAnswered) {
+      error = QStringLiteral("Hyprland's answer to the resting pointer's %1 "
+                             "was never handled")
+                  .arg(enterAnswered ? QStringLiteral("leave")
+                                     : QStringLiteral("enter"));
+      return false;
+    }
+    if (under != QStringLiteral("150 × 200") ||
+        chosen != QStringLiteral("160 × 210") || kept != chosen) {
+      error = QStringLiteral("A window chosen with the keyboard went from "
+                             "\"%1\" to \"%2\" (under the pointer: \"%3\") "
+                             "with the pointer at rest")
+                  .arg(chosen, kept, under);
       return false;
     }
   }

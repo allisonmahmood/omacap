@@ -6,11 +6,13 @@
 # CI tests in containers: no Hyprland, no screen-cast portal, no hardware encoder, and
 # whatever the mirrors held that day. This runs the build where OmaCap is used, on this
 # machine's packages, and covers what a container can't: a recording through the real portal
-# with the encoder recordings use here, and exports through this session's display.
+# with the encoder recordings use here, the screenshot picker across monitors, and exports
+# through this session's display.
 #
 # Nothing is installed and your screen is not recorded. A package is unpacked to a temporary
-# directory, recordings happen in a hidden nested Hyprland with a portal of its own, and the
-# exports render two seconds of test patterns. The evidence is written to VERIFICATION.txt.
+# directory, recordings and the picker run in a hidden nested Hyprland with a portal of its
+# own, and the exports render two seconds of test patterns. The evidence is written to
+# VERIFICATION.txt.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 build=$(realpath -- "${1:?a package or an omacap binary}")
@@ -72,6 +74,9 @@ record
 for interrupt in scale mode transform kill-owner; do
   record --interrupt "$interrupt"
 done
+
+step "The screenshot picker across monitors, in the nested Hyprland"
+run "$repo/tests/picker-nested.sh" "$state" "$omacap"
 
 step "Exporting through this session's display"
 run "$repo/tests/packaged-export.sh" "$omacap" "$work/export" mp4

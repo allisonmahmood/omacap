@@ -980,25 +980,35 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
           });
 
   // Hyprland sends a remade surface its enter at once. Should it never come,
-  // clicks and following must not stay held, and the pointer may have moved.
-  enterFallback_.setSingleShot(true);
-  enterFallback_.setInterval(500);
-  connect(&enterFallback_, &QTimer::timeout, this, [this] {
+  // clicks and following must not stay held. And while the overlay is up
+  // without the pointer, nothing says where the pointer goes.
+  pointerAway_.setInterval(500);
+  connect(&pointerAway_, &QTimer::timeout, this, [this] {
     queuedOffset_.reset();
-    followPointer();
+    // Not while an answer is due: a slow one would be dropped for the next,
+    // every time.
+    if (!asking_ && isVisible() && canFollowPointer())
+      askPointer();
   });
   connect(&pointerWatcher_, &QFutureWatcher<std::optional<QPoint>>::finished,
           this, [this] {
+    asking_ = false;
     const std::optional<QPoint> at = pointerWatcher_.result();
     // Motion since the query is newer; a pick under way keeps its pointer.
     if (!at || motionSerial_ != pointerProbeSerial_ ||
         phase_ != Phase::Select || dragging_)
       return;
-    cursor_ = QPointF(*at - capture_.monitor.geometry.topLeft());
+    const bool moved = *at != pointerOnLayout();
+    if (moved)
+      cursor_ = QPointF(*at - capture_.monitor.geometry.topLeft());
     if (!onThisMonitor(cursor_)) {
       followPointer();
       return;
     }
+    // A pointer at rest changes nothing: the window under it may no longer
+    // be the chosen one, stepped away from with the keyboard.
+    if (!moved)
+      return;
     trackRecentsHover();
     if (smartMode_ || windowMode_)
       hoveredWindow_ = recentsOpen_ ? -1 : windowAt(cursor_);
@@ -3681,9 +3691,11 @@ void CaptureEditor::startCapture(CaptureMode mode, bool includeWindows) {
 
 bool CaptureEditor::canFollowPointer() const {
   // Only an overlay that has picked nothing yet; a pick belongs to its monitor.
+  // Not one a recording has taken off the screen (RecordingConcealment).
   return !windowedPresentation_ && captureMode_ != CaptureMode::File &&
          phase_ == Phase::Select && !capturePending_ && !dragging_ &&
-         selection_.isEmpty() && !scrollPanel_ && !busy_;
+         selection_.isEmpty() && !scrollPanel_ && !busy_ &&
+         !testAttribute(Qt::WA_DontShowOnScreen);
 }
 
 QPoint CaptureEditor::pointerOnLayout() const {
@@ -3696,6 +3708,12 @@ bool CaptureEditor::onThisMonitor(QPointF point) const {
   // Half-open: x == width() is the first column of the monitor to the right.
   return point.x() >= 0 && point.y() >= 0 && point.x() < width() &&
          point.y() < height();
+}
+
+void CaptureEditor::askPointer() {
+  asking_ = true;
+  pointerProbeSerial_ = motionSerial_;
+  pointerWatcher_.setFuture(QtConcurrent::run(&probePointer));
 }
 
 void CaptureEditor::followPointer() {
@@ -3752,7 +3770,7 @@ bool CaptureEditor::moveToCapture(CaptureData capture) {
     show();
     setFocus(Qt::ActiveWindowFocusReason);
     queuedOffset_ = offset;
-    enterFallback_.start();
+    pointerAway_.start();
   }
   remapped_ = true;
   updatePointerCursor();
@@ -5085,30 +5103,38 @@ void CaptureEditor::keyReleaseEvent(QKeyEvent *event) {
   QWidget::keyReleaseEvent(event);
 }
 
+void CaptureEditor::showEvent(QShowEvent *event) {
+  QWidget::showEvent(event);
+  // The pointer may be gone before the overlay maps: no enter, and no leave.
+  if (layer_)
+    pointerAway_.start();
+}
+
+void CaptureEditor::hideEvent(QHideEvent *event) {
+  QWidget::hideEvent(event);
+  pointerAway_.stop();
+}
+
 void CaptureEditor::enterEvent(QEnterEvent *event) {
   QWidget::enterEvent(event);
-  enterFallback_.stop();
+  pointerAway_.stop();
   queuedOffset_.reset();
   if (phase_ != Phase::Select || dragging_)
     return;
   const QRegion oldVisual = pointerMotionRegion(cursor_);
   const int oldHoveredWindow = hoveredWindow_;
   // The constructor runs before Wayland gives the overlay pointer focus.
-  // Entry carries the current local position, without needing a mouse move.
-  // QtWayland reports a new layer surface's own coordinates as global ones,
-  // and position() takes this widget's monitor origin off them. Once the
-  // surface has moved monitors neither is right, so cursor_, converted from
-  // the last motion by moveToCapture(), stands until Hyprland answers.
-  if (!remapped_) {
-    cursor_ = event->globalPosition();
-    if (!onThisMonitor(cursor_))
-      followPointer(); // it moved on before the overlay appeared
-  } else {
-    // Hyprland maps the surface without a motion, so where the pointer went
-    // while it was remade comes from Hyprland itself.
-    pointerProbeSerial_ = motionSerial_;
-    pointerWatcher_.setFuture(QtConcurrent::run(&probePointer));
-  }
+  // Entry carries the current position, without needing a mouse move, but
+  // nothing to change monitors on: whether position() or globalPosition()
+  // holds the surface's own coordinates has differed between desktops, and
+  // the wrong one, on a monitor away from the layout's origin, is a point on
+  // another monitor. Hyprland says where the pointer is, and whether it moved
+  // on before the overlay appeared; position() stands until it answers. Once
+  // the surface has moved monitors, cursor_, converted from the last motion
+  // by moveToCapture(), stands instead.
+  if (!remapped_)
+    cursor_ = event->position();
+  askPointer();
   if (capturePending_)
     return;
   trackRecentsHover();
@@ -5125,6 +5151,13 @@ void CaptureEditor::leaveEvent(QEvent *event) {
   highlighterPreview_.reset();
   QWidget::leaveEvent(event);
   update();
+  // The overlay covers its monitor, so a pointer that left it is most likely
+  // on another one. Hyprland 0.57 and later send nothing more from there, nor
+  // from another overlay it may be on first, so pointerAway_ goes on asking.
+  if (canFollowPointer())
+    askPointer();
+  if (layer_ && isVisible())
+    pointerAway_.start();
 }
 
 CaptureEditor::LiveLayers
@@ -5576,8 +5609,9 @@ void CaptureEditor::mouseMoveEvent(QMouseEvent *event) {
   // Motion Qt queued from the surface on the previous monitor is relative to it.
   cursor_ = event->position() + queuedOffset_.value_or(QPointF());
   ++motionSerial_;
-  // Hyprland goes on sending an exclusive overlay the pointer's motion once it
-  // is on another monitor, at positions outside the overlay.
+  // Before 0.57, Hyprland went on sending an exclusive overlay the pointer's
+  // motion once it was on another monitor, at positions outside the overlay.
+  // Since then the overlay gets a leave instead (leaveEvent()).
   if (!onThisMonitor(cursor_))
     followPointer();
   if (phase_ == Phase::Export)
@@ -6007,8 +6041,8 @@ void CaptureEditor::mousePressEvent(QMouseEvent *event) {
   }
   if (event->button() != Qt::LeftButton)
     return;
-  // Hyprland hands this overlay presses on other monitors too, outside it (see
-  // mouseMoveEvent). While picking, they must not pick here.
+  // Before 0.57, Hyprland handed this overlay presses on other monitors too,
+  // outside it (see mouseMoveEvent). While picking, they must not pick here.
   if ((phase_ == Phase::Select || phase_ == Phase::Record) &&
       (queuedOffset_ || !onThisMonitor(event->position())))
     return;
