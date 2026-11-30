@@ -94,6 +94,9 @@ public:
   void followPointer();
   /// Whether a followPointer() capture is in flight. Test accessor.
   [[nodiscard]] bool followingPointerForTest() const { return following_; }
+  /// Whether Hyprland has been asked for the pointer and the answer is not
+  /// yet handled. Test accessor.
+  [[nodiscard]] bool askingPointerForTest() const { return asking_; }
   /**
    * Blocks until the in-flight snapshot persistence has drained, letting the
    * event loop run meanwhile. Returns whether the last write succeeded.

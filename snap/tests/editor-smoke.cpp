@@ -5831,21 +5831,24 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
     QFile::remove(askedPath);
     QEnterEvent enter({150, 50}, {150, 50}, {250, 50});
     QApplication::sendEvent(&entered, &enter);
+    // A follow starts in the enter or as Hyprland's answer is handled, and
+    // asks for the monitor before it ends: one of the two shows afterwards.
     bool followed = entered.followingPointerForTest();
     QElapsedTimer waited;
     waited.start();
-    // Hyprland's answer, then long enough for a follow it might set off.
-    while (!QFile::exists(askedPath) && waited.elapsed() < 10000)
+    while (entered.askingPointerForTest() && waited.elapsed() < 10000)
       application.processEvents(QEventLoop::AllEvents, 10);
-    for (waited.restart(); waited.elapsed() < 500;) {
-      application.processEvents(QEventLoop::AllEvents, 10);
-      followed = followed || entered.followingPointerForTest();
-    }
+    const bool answered = !entered.askingPointerForTest();
+    followed = followed || entered.followingPointerForTest();
     QFile asked(askedPath);
     const QByteArray requests =
         asked.open(QIODevice::ReadOnly) ? asked.readAll() : QByteArray();
     entered.close();
     pointer.remove();
+    if (!answered) {
+      error = QStringLiteral("Hyprland's answer to an enter was never handled");
+      return false;
+    }
     if (followed || requests != "cursorpos\n") {
       error = QStringLiteral("The pointer entering its own monitor's picker "
                              "was followed elsewhere (asked Hyprland for '%1')")
@@ -5865,7 +5868,6 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
     stepped.setSuppressSnapshots(true);
     stepped.resize(400, 300);
     stepped.show();
-    const QString askedPath = hyprctl.fileName() + QStringLiteral(".asked");
     QFile pointer(hyprctl.fileName() + QStringLiteral(".pointer"));
     if (!pointer.open(QIODevice::WriteOnly) ||
         pointer.write("{\"x\":60,\"y\":60}\n") < 0) {
@@ -5873,29 +5875,34 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
       return false;
     }
     pointer.close();
-    // Waits for Hyprland to be asked, then for the answer to be handled.
+    // Whether the event just sent asked Hyprland and the answer was handled.
     const auto answered = [&] {
+      const bool asked = stepped.askingPointerForTest();
       QElapsedTimer waited;
       waited.start();
-      while (!QFile::exists(askedPath) && waited.elapsed() < 10000)
+      while (stepped.askingPointerForTest() && waited.elapsed() < 10000)
         application.processEvents(QEventLoop::AllEvents, 10);
-      for (waited.restart(); waited.elapsed() < 500;)
-        application.processEvents(QEventLoop::AllEvents, 10);
-      QFile::remove(askedPath);
+      return asked && !stepped.askingPointerForTest();
     };
-    QFile::remove(askedPath);
     QEnterEvent enter({60, 60}, {60, 60}, {60, 60});
     QApplication::sendEvent(&stepped, &enter);
-    answered();
+    const bool enterAnswered = answered();
     const QString under = stepped.measurementText();
     QTest::keyClick(&stepped, Qt::Key_Right, Qt::MetaModifier);
     const QString chosen = stepped.measurementText();
     QEvent leave(QEvent::Leave);
     QApplication::sendEvent(&stepped, &leave);
-    answered();
+    const bool leaveAnswered = answered();
     const QString kept = stepped.measurementText();
     stepped.close();
     pointer.remove();
+    if (!enterAnswered || !leaveAnswered) {
+      error = QStringLiteral("Hyprland's answer to the resting pointer's %1 "
+                             "was never handled")
+                  .arg(enterAnswered ? QStringLiteral("leave")
+                                     : QStringLiteral("enter"));
+      return false;
+    }
     if (under != QStringLiteral("150 × 200") ||
         chosen != QStringLiteral("160 × 210") || kept != chosen) {
       error = QStringLiteral("A window chosen with the keyboard went from "
