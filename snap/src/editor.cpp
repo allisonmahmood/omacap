@@ -985,21 +985,30 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
   pointerAway_.setInterval(500);
   connect(&pointerAway_, &QTimer::timeout, this, [this] {
     queuedOffset_.reset();
-    if (isVisible() && canFollowPointer())
+    // Not while an answer is due: a slow one would be dropped for the next,
+    // every time.
+    if (!asking_ && isVisible() && canFollowPointer())
       askPointer();
   });
   connect(&pointerWatcher_, &QFutureWatcher<std::optional<QPoint>>::finished,
           this, [this] {
+    asking_ = false;
     const std::optional<QPoint> at = pointerWatcher_.result();
     // Motion since the query is newer; a pick under way keeps its pointer.
     if (!at || motionSerial_ != pointerProbeSerial_ ||
         phase_ != Phase::Select || dragging_)
       return;
-    cursor_ = QPointF(*at - capture_.monitor.geometry.topLeft());
+    const bool moved = *at != pointerOnLayout();
+    if (moved)
+      cursor_ = QPointF(*at - capture_.monitor.geometry.topLeft());
     if (!onThisMonitor(cursor_)) {
       followPointer();
       return;
     }
+    // A pointer at rest changes nothing: the window under it may no longer
+    // be the chosen one, stepped away from with the keyboard.
+    if (!moved)
+      return;
     trackRecentsHover();
     if (smartMode_ || windowMode_)
       hoveredWindow_ = recentsOpen_ ? -1 : windowAt(cursor_);
@@ -3682,9 +3691,11 @@ void CaptureEditor::startCapture(CaptureMode mode, bool includeWindows) {
 
 bool CaptureEditor::canFollowPointer() const {
   // Only an overlay that has picked nothing yet; a pick belongs to its monitor.
+  // Not one a recording has taken off the screen (RecordingConcealment).
   return !windowedPresentation_ && captureMode_ != CaptureMode::File &&
          phase_ == Phase::Select && !capturePending_ && !dragging_ &&
-         selection_.isEmpty() && !scrollPanel_ && !busy_;
+         selection_.isEmpty() && !scrollPanel_ && !busy_ &&
+         !testAttribute(Qt::WA_DontShowOnScreen);
 }
 
 QPoint CaptureEditor::pointerOnLayout() const {
@@ -3700,6 +3711,7 @@ bool CaptureEditor::onThisMonitor(QPointF point) const {
 }
 
 void CaptureEditor::askPointer() {
+  asking_ = true;
   pointerProbeSerial_ = motionSerial_;
   pointerWatcher_.setFuture(QtConcurrent::run(&probePointer));
 }

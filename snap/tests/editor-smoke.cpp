@@ -5853,6 +5853,58 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
       return false;
     }
   }
+  {
+    // Hyprland's answers must not undo a window chosen with the keyboard
+    // while the pointer rests where it was.
+    CaptureData windowed = capture;
+    windowed.windows = {{QRect(20, 20, 150, 200), QStringLiteral("w1"),
+                         QStringLiteral("first"), QStringLiteral("test-app")},
+                        {QRect(220, 20, 160, 210), QStringLiteral("w2"),
+                         QStringLiteral("second"), QStringLiteral("test-app")}};
+    CaptureEditor stepped(windowed, CaptureEditor::CaptureMode::Window);
+    stepped.setSuppressSnapshots(true);
+    stepped.resize(400, 300);
+    stepped.show();
+    const QString askedPath = hyprctl.fileName() + QStringLiteral(".asked");
+    QFile pointer(hyprctl.fileName() + QStringLiteral(".pointer"));
+    if (!pointer.open(QIODevice::WriteOnly) ||
+        pointer.write("{\"x\":60,\"y\":60}\n") < 0) {
+      error = QStringLiteral("Could not place the resting pointer");
+      return false;
+    }
+    pointer.close();
+    // Waits for Hyprland to be asked, then for the answer to be handled.
+    const auto answered = [&] {
+      QElapsedTimer waited;
+      waited.start();
+      while (!QFile::exists(askedPath) && waited.elapsed() < 10000)
+        application.processEvents(QEventLoop::AllEvents, 10);
+      for (waited.restart(); waited.elapsed() < 500;)
+        application.processEvents(QEventLoop::AllEvents, 10);
+      QFile::remove(askedPath);
+    };
+    QFile::remove(askedPath);
+    QEnterEvent enter({60, 60}, {60, 60}, {60, 60});
+    QApplication::sendEvent(&stepped, &enter);
+    answered();
+    const QString under = stepped.measurementText();
+    QTest::keyClick(&stepped, Qt::Key_Right, Qt::MetaModifier);
+    const QString chosen = stepped.measurementText();
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&stepped, &leave);
+    answered();
+    const QString kept = stepped.measurementText();
+    stepped.close();
+    pointer.remove();
+    if (under != QStringLiteral("150 × 200") ||
+        chosen != QStringLiteral("160 × 210") || kept != chosen) {
+      error = QStringLiteral("A window chosen with the keyboard went from "
+                             "\"%1\" to \"%2\" (under the pointer: \"%3\") "
+                             "with the pointer at rest")
+                  .arg(chosen, kept, under);
+      return false;
+    }
+  }
   CaptureEditor editor(capture, CaptureEditor::CaptureMode::Region);
   editor.setSuppressSnapshots(true);
   editor.resize(400, 300);

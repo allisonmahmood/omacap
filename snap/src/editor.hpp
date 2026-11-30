@@ -1081,6 +1081,8 @@ private:
   QFutureWatcher<std::optional<QPoint>> pointerWatcher_;
   quint64 motionSerial_ = 0;
   quint64 pointerProbeSerial_ = 0;
+  // From askPointer() until its answer is handled.
+  bool asking_ = false;
   /// Whether `point` (widget coordinates) is on this overlay's monitor.
   [[nodiscard]] bool onThisMonitor(QPointF point) const;
   [[nodiscard]] bool canFollowPointer() const;
