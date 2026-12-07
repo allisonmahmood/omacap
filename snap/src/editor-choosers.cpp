@@ -30,6 +30,10 @@ namespace {
 /// Lets the platform prepare, then opens the chooser: on Hyprland, a chooser
 /// that maps before its floating rule exists tiles for a frame.
 void afterChooserRule(QObject *context, std::function<void()> open) {
+  if (!platformNeedsChooserPreparation()) {
+    open();
+    return;
+  }
   auto *watcher = new QFutureWatcher<void>(context);
   QObject::connect(watcher, &QFutureWatcher<void>::finished, context,
                    [watcher, open = std::move(open)] {
@@ -119,8 +123,10 @@ void CaptureEditor::saveAs() {
     if (request == saveAsRequest_)
       showSaveAsDialog(suggested);
   });
-  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_] {
-    prepareChooserWindow();
+  const bool prepare = platformNeedsChooserPreparation();
+  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_, prepare] {
+    if (prepare)
+      prepareChooserWindow();
     const QString suggested = suggestedScreenshotPath(appSlug);
     return directory.isEmpty()
                ? suggested

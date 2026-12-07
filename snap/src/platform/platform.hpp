@@ -6,5 +6,7 @@
 
 /// Starts OmaCap with `arguments`: a new process on Linux, the running app on macOS. Any thread.
 [[nodiscard]] bool launchOmacap(const QStringList &arguments);
-/// Before every chooser maps; a platform that needs nothing returns at once. Worker only.
+/// Whether choosers need prepareChooserWindow() before they map. GUI thread only.
+[[nodiscard]] bool platformNeedsChooserPreparation();
+/// Before a chooser maps, when platformNeedsChooserPreparation(). Worker only.
 void prepareChooserWindow();

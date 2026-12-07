@@ -26,6 +26,8 @@ bool launchOmacap(const QStringList &arguments) {
   return launcher && launcher(arguments);
 }
 
+bool platformNeedsChooserPreparation() { return false; }
+
 void prepareChooserWindow() {}
 
 bool dismissActiveOverlay() { return false; }

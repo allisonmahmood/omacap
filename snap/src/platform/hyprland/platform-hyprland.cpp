@@ -34,11 +34,14 @@ bool launchOmacap(const QStringList &arguments) {
          QProcess::startDetached(kExecutablePath, arguments);
 }
 
-void prepareChooserWindow() {
+bool platformNeedsChooserPreparation() {
   // Window rules are Hyprland's; other Qt platforms, such as the offscreen
-  // one tests use, map choosers without them.
-  if (QGuiApplication::platformName() != QStringLiteral("wayland"))
-    return;
+  // one tests use, map choosers without them. Read here, on the GUI thread:
+  // the platform name dies with QGuiApplication, before quit drains workers.
+  return QGuiApplication::platformName() == QStringLiteral("wayland");
+}
+
+void prepareChooserWindow() {
   // The overlay has no xdg-shell parent for its choosers. Without a rule,
   // Hyprland tiles the independent dialog and rearranges the user's windows.
   // Register before mapping, on a worker.
