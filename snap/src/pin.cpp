@@ -11,10 +11,13 @@
 #include "capture.hpp"
 #include "pin-file.hpp"
 #include "pin-expiry.hpp"
+#include "pin-host.hpp"
 #include "pin-layout.hpp"
 #include "icons.hpp"
 #include "overlay-chrome.hpp"
 #include "overlay-dismissal.hpp"
+#include "platform.hpp"
+#include "platform-traits.hpp"
 #include "startup-timing.hpp"
 
 #include <QApplication>
@@ -37,8 +40,6 @@
 #include <QPainterPath>
 #include <QPainter>
 #include <QPixmap>
-#include <QProcess>
-#include <QSocketNotifier>
 #include <QShowEvent>
 #include <QCloseEvent>
 #include <QJsonArray>
@@ -56,10 +57,6 @@
 #include <QWindow>
 #include <Qt>
 
-#include <fcntl.h>
-#include <linux/input.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <climits>
 #include <memory>
@@ -75,41 +72,12 @@ constexpr int kToastMs = 1200;
 constexpr int kStackWatchMs = 180;
 constexpr int kStackCloseMs = 360;
 
-// Every pin's title starts with this, followed by the process id, so pins
-// can recognize each other in the compositor's client list and a dispatcher
-// can name exactly one of them. Without the unique half a title pattern
-// matches every pin and the compositor acts on whichever it finds first.
-const QString kPinTitlePrefix = QStringLiteral("omacap-pin");
-
-QString pinTitle() {
-  return QStringLiteral("%1 %2").arg(kPinTitlePrefix).arg(
-      QCoreApplication::applicationPid());
-}
-
 // A single worker preserves each process's dispatch order. Cross-process
 // placement is protected separately by the runtime transaction below.
 QThreadPool &pinPool() {
   static QThreadPool pool;
   pool.setMaxThreadCount(1);
   return pool;
-}
-
-QString runForOutput(const QString &program, const QStringList &arguments,
-                     bool *ok = nullptr, int timeoutMs = 500) {
-  if (ok)
-    *ok = false;
-  QProcess process;
-  process.start(program, arguments);
-  if (!process.waitForFinished(timeoutMs)) {
-    process.kill();
-    process.waitForFinished(500);
-    return {};
-  }
-  if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-    return {};
-  if (ok)
-    *ok = true;
-  return QString::fromUtf8(process.readAllStandardOutput());
 }
 
 QString sharedPinPath(const QString &path, const QString &shared,
@@ -139,134 +107,24 @@ QString sharedPinPath(const QString &path, const QString &shared,
              ? copySnapshotToScreenshots(path, error) : source.absoluteFilePath();
 }
 
-bool revealFileInFolder(const QString &path, QString &error) {
-  const QFileInfo file(path);
-  if (!file.isFile()) {
-    error = QStringLiteral("Screenshot file is no longer available");
-    return false;
-  }
-  // The generic FileManager1 service can belong to a different application
-  // than the user's folder default. Ask the configured application itself;
-  // D-Bus-activatable desktop IDs name their service without ".desktop".
-  QString application = runForOutput(
-      QStringLiteral("xdg-mime"), {QStringLiteral("query"),
-                                    QStringLiteral("default"),
-                                    QStringLiteral("inode/directory")}).trimmed();
-  if (application.endsWith(QLatin1StringView(".desktop"))) {
-    application.chop(8);
-    bool revealed = false;
-    static_cast<void>(runForOutput(
-        QStringLiteral("busctl"),
-        {QStringLiteral("--user"), QStringLiteral("--timeout=3s"),
-         QStringLiteral("--"), QStringLiteral("call"), application,
-         QStringLiteral("/org/freedesktop/FileManager1"),
-         QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"),
-         QStringLiteral("ass"), QStringLiteral("1"),
-         QUrl::fromLocalFile(file.absoluteFilePath()).toString(QUrl::FullyEncoded),
-         QString()}, &revealed, 4000));
-    if (revealed)
-      return true;
-  }
-  // File managers without ShowItems still open their containing folder via
-  // the user's association. Detach: the chosen browser may stay in this process.
-  if (QProcess::startDetached(
-          QStringLiteral("xdg-open"),
-          {QUrl::fromLocalFile(file.absolutePath()).toString(QUrl::FullyEncoded)}))
-    return true;
-  error = QStringLiteral("Could not open the file browser");
-  return false;
-}
-
-bool hyprDispatch(const QString &expression) {
-  bool ok = false;
-  const QString output = runForOutput(QStringLiteral("hyprctl"),
-                                      {QStringLiteral("dispatch"), expression}, &ok);
-  return ok && output.trimmed() == QStringLiteral("ok");
-}
-
-bool preservePinFrame(const QString &address) {
-  // A theme reload discards runtime window rules. Per-window properties
-  // survive it, so the compositor cannot add a second frame around our card.
-  QStringList commands;
-  for (const auto &property : {
-           qMakePair(QStringLiteral("border_size"), QStringLiteral("0")),
-           qMakePair(QStringLiteral("rounding"), QStringLiteral("0")),
-           qMakePair(QStringLiteral("no_shadow"), QStringLiteral("true")),
-           qMakePair(QStringLiteral("no_blur"), QStringLiteral("true")),
-           qMakePair(QStringLiteral("no_follow_mouse"), QStringLiteral("false"))}) {
-    commands.push_back(
-        QStringLiteral("dispatch hl.dsp.window.set_prop({ prop = \"%1\", "
-                       "value = \"%2\", window = \"address:%3\" })")
-            .arg(property.first, property.second, address));
-  }
-  bool ok = false;
-  const QString output = runForOutput(
-      QStringLiteral("hyprctl"),
-      {QStringLiteral("--batch"), commands.join(QStringLiteral("; "))}, &ok);
-  const QStringList replies = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-  return ok && replies.size() == commands.size() &&
-         std::all_of(replies.cbegin(), replies.cend(), [](const QString &reply) {
-           return reply.trimmed() == QStringLiteral("ok");
-         });
-}
-
-struct CompositorMonitor {
-  QRect geometry;
-  QRect workArea;
-};
-
-QJsonArray compositorMonitors() {
-  return QJsonDocument::fromJson(
-      runForOutput(QStringLiteral("hyprctl"),
-                   {QStringLiteral("-j"), QStringLiteral("monitors")}).toUtf8()).array();
-}
-
-CompositorMonitor compositorMonitor(const QJsonArray &monitors,
-                                    const QPoint &point = {}, bool usePoint = false) {
-  CompositorMonitor focused;
-  for (const QJsonValue &value : monitors) {
-    const QJsonObject monitor = value.toObject();
-    const CompositorMonitor screen{pinMonitorGeometry(monitor), pinMonitorWorkArea(monitor)};
+// The monitor containing `at`, or else the focused one.
+pinhost::Monitor monitorAt(const QVector<pinhost::Monitor> &monitors,
+                           std::optional<QPoint> at = {}) {
+  pinhost::Monitor focused;
+  for (const pinhost::Monitor &monitor : monitors) {
     // The bar belongs to the monitor too; only placement uses the work area.
-    if (usePoint && screen.geometry.contains(point))
-      return screen;
-    if (monitor.value(QStringLiteral("focused")).toBool())
-      focused = screen;
+    if (at && monitor.geometry.contains(*at))
+      return monitor;
+    if (monitor.focused)
+      focused = monitor;
   }
   return focused;
 }
 
-struct CompositorPin {
-  QString title;
-  QString address;
-  QRect rect;
-  bool floating = false;
-  bool pinned = false;
+/// A pin as the desktop reports it, and whether it was dropped out of the stack.
+struct CompositorPin : pinhost::Surface {
   bool free = false;
 };
-
-QVector<CompositorPin> compositorPinRects() {
-  QVector<CompositorPin> pins;
-  const QJsonArray clients = QJsonDocument::fromJson(
-      runForOutput(QStringLiteral("hyprctl"),
-                   {QStringLiteral("-j"), QStringLiteral("clients")}).toUtf8()).array();
-  for (const QJsonValue &value : clients) {
-    const QJsonObject client = value.toObject();
-    const QString title = client.value(QStringLiteral("title")).toString();
-    if (client.value(QStringLiteral("class")).toString() != QStringLiteral("omacap") ||
-        !title.startsWith(kPinTitlePrefix + QLatin1Char(' ')) ||
-        client.value(QStringLiteral("address")).toString().isEmpty())
-      continue;
-    const QJsonArray at = client.value(QStringLiteral("at")).toArray();
-    const QJsonArray size = client.value(QStringLiteral("size")).toArray();
-    if (at.size() == 2 && size.size() == 2)
-      pins.push_back({title, client.value(QStringLiteral("address")).toString(), QRect(at.at(0).toInt(), at.at(1).toInt(),
-                                   size.at(0).toInt(), size.at(1).toInt()),
-                      client.value(QStringLiteral("floating")).toBool(),
-                      client.value(QStringLiteral("pinned")).toBool()});
-  }
-  return pins;
-}
 
 // Dispatch completion precedes the compositor's animation. Reserve targets
 // under one lock so another pin cannot claim the same corner in that gap.
@@ -283,13 +141,12 @@ public:
     if (file.open(QIODevice::ReadOnly))
       state_ = QJsonDocument::fromJson(file.readAll()).object();
     targets_ = state_.value(QStringLiteral("targets")).toObject();
-    pins = compositorPinRects();
     const QJsonObject free = state_.value(QStringLiteral("free")).toObject();
     QJsonObject liveFree;
-    for (CompositorPin &pin : pins) {
-      pin.free = free.value(pin.title).toBool();
-      if (pin.free)
-        liveFree.insert(pin.title, true);
+    for (const pinhost::Surface &surface : pinhost::surfaces()) {
+      pins.push_back({surface, free.value(surface.title).toBool()});
+      if (pins.constLast().free)
+        liveFree.insert(surface.title, true);
     }
     state_.insert(QStringLiteral("free"), liveFree);
     QJsonObject tilts = state_.value(QStringLiteral("tilts")).toObject();
@@ -386,7 +243,7 @@ public:
                                       {QStringLiteral("time"), QDateTime::currentMSecsSinceEpoch()}});
     if (!save())
       return false;
-    if (hyprDispatch(pinMoveDispatch(pin->address, rect.x(), rect.y()))) {
+    if (pinhost::move(pin->handle, rect.topLeft())) {
       pin->rect = rect;
       return true;
     }
@@ -466,7 +323,7 @@ public:
         const auto pin = std::find_if(pins.cbegin(), pins.cend(), [&](const CompositorPin &p) {
           return p.title == card->first;
         });
-        if (pin != pins.cend() && !hyprDispatch(pinRaiseDispatch(pin->address)))
+        if (pin != pins.cend() && !pinhost::raise(pin->handle))
           return false;
       }
     }
@@ -484,7 +341,7 @@ public:
         next = &pin;
     }
     if (next)
-      hyprDispatch(pinFocusDispatch(next->address));
+      static_cast<void>(pinhost::focus(next->handle));
   }
   QVector<CompositorPin> pins;
 private:
@@ -555,17 +412,13 @@ StackSnapshot watchPinStack(const QString &title, const QRect &screen,
     return {};
   }
 
-  const QJsonObject cursor = QJsonDocument::fromJson(
-      runForOutput(QStringLiteral("hyprctl"),
-                   {QStringLiteral("-j"), QStringLiteral("cursorpos")}).toUtf8()).object();
-  if (!cursor.contains(QStringLiteral("x")) || !cursor.contains(QStringLiteral("y")))
+  const std::optional<QPoint> pointer = pinhost::pointer();
+  if (!pointer)
     return {screen, placement.pins, true};
   QVector<QRect> cards;
   for (const auto &card : placement.column(screen))
     cards.push_back(card.second.translated(screen.topLeft()));
-  const QPoint pointer(cursor.value(QStringLiteral("x")).toInt(),
-                        cursor.value(QStringLiteral("y")).toInt());
-  const bool outside = !pinStackHotZone(cards, screen).contains(pointer);
+  const bool outside = !pinStackHotZone(cards, screen).contains(*pointer);
   if (outside && mayClose) {
     if (placement.arrange(screen, false)) {
       placement.setHover({});
@@ -595,8 +448,8 @@ public:
                       PinLifetime lifetime = PinLifetime::Persistent)
       : image_(std::move(image)), expiry_(lifetime == PinLifetime::Persistent),
         path_(std::move(path)), snapshotFile_(path_) {
-    setWindowTitle(pinTitle());
-    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    setWindowTitle(pinhost::uniqueTitle());
+    pinhost::configureWindow(*this);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_TranslucentBackground);
     // Fixed, not merely sized: min equal to max is the hint a compositor
@@ -626,6 +479,18 @@ public:
     dragWatchTimer_.setInterval(80);
     connect(&dragWatchTimer_, &QTimer::timeout, this,
             [this] { requestDragSnapshot(); });
+    // A system move keeps the release from this window until the pointer
+    // moves again. The watch hears it at once; where it cannot, the
+    // pointer-event and stillness paths still finish the drag.
+    connect(&buttonWatch_, &pinhost::PrimaryButtonWatch::changed, this, [this](bool down) {
+      if (!dragWatchTimer_.isActive())
+        return;
+      dragButtonDown_ = down;
+      if (down)
+        return;
+      finishDrag();
+      buttonWatch_.stop();
+    });
     stackWatchTimer_.setSingleShot(true);
     stackWatchTimer_.setInterval(kStackWatchMs);
     connect(&stackWatchTimer_, &QTimer::timeout, this,
@@ -831,16 +696,14 @@ public:
       const auto pins = placement.pins;
       for (const CompositorPin &pin : pins) {
         if (pin.title == title) {
-          const auto monitors = compositorMonitors();
-          return {compositorMonitor(monitors, pin.rect.center(), true).workArea,
-                  compositorMonitor(monitors, origin, true).workArea, pins};
+          const auto monitors = pinhost::monitors();
+          return {monitorAt(monitors, pin.rect.center()).workArea,
+                  monitorAt(monitors, origin).workArea, pins};
         }
       }
       return {{}, {}, pins};
     }));
   }
-
-  ~PinWindow() override { closeButtonWatch(); }
 
   [[nodiscard]] bool hasPinLock() const { return snapshotFile_.isLocked(); }
 
@@ -1023,7 +886,7 @@ protected:
     dragStablePolls_ = 0;
     spreadActive_ = false;
     snapSpot_ = {};
-    openButtonWatch();
+    buttonWatch_.start();
     dragWatchTimer_.start();
     updateExpiryPause();
   }
@@ -1031,7 +894,8 @@ protected:
   void observeDrag() {
     const QRect rect = ownCompositorRect();
     ++dragPolls_;
-    const bool superHeld = QGuiApplication::keyboardModifiers().testFlag(Qt::MetaModifier);
+    const bool superHeld =
+        QGuiApplication::keyboardModifiers().testFlag(kPlatformWindowModifier);
     if (compositorDrag_ && !superHeld && dragButtonDown_ != true) {
       finishDrag();
       return;
@@ -1040,7 +904,7 @@ protected:
                               (!compositorDrag_ || !hovered_ || !superHeld);
     if (rect.isNull() || clickTimeout || dragPolls_ >= 750) {
       dragWatchTimer_.stop();
-      closeButtonWatch();
+      buttonWatch_.stop();
       if (spreadActive_)
         compactPinColumn(windowTitle(), dragScreen_);
       spreadActive_ = false;
@@ -1061,59 +925,6 @@ protected:
       finishDrag();
   }
 
-  // The kernel pushes the button release the instant it happens, no matter
-  // whether the pointer ever moves again; the compositor tells this window
-  // nothing until it does. Best effort: without permission to read the
-  // devices, the pointer-event and stillness paths still finish the drag.
-  void openButtonWatch() {
-    closeButtonWatch();
-    QDir devices(QStringLiteral("/dev/input/by-id"));
-    const QStringList entries =
-        devices.entryList({QStringLiteral("*-event-mouse")},
-                          QDir::System | QDir::Files | QDir::NoDotAndDotDot);
-    for (const QString &entry : entries) {
-      const int fd =
-          ::open(QFile::encodeName(devices.filePath(entry)).constData(),
-                 O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-      if (fd < 0)
-        continue;
-      auto *notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
-      connect(notifier, &QSocketNotifier::activated, this,
-              [this, fd] { readButtonEvents(fd); });
-      buttonWatches_.push_back({fd, notifier});
-    }
-  }
-
-  void readButtonEvents(int fd) {
-    struct input_event events[16];
-    for (;;) {
-      const ssize_t bytes = ::read(fd, events, sizeof events);
-      if (bytes <= 0)
-        return;
-      const int count = static_cast<int>(bytes / sizeof(input_event));
-      for (int index = 0; index < count; ++index) {
-        if (events[index].type != EV_KEY || events[index].code != BTN_LEFT ||
-            !dragWatchTimer_.isActive())
-          continue;
-        dragButtonDown_ = events[index].value != 0;
-        if (*dragButtonDown_)
-          continue;
-        finishDrag();
-        closeButtonWatch();
-        return;
-      }
-    }
-  }
-
-  void closeButtonWatch() {
-    for (const auto &[fd, notifier] : buttonWatches_) {
-      notifier->setEnabled(false);
-      notifier->deleteLater();
-      ::close(fd);
-    }
-    buttonWatches_.clear();
-  }
-
   // The compositor's move grab starves this window of pointer events, so
   // the first enter or hover after the grab began is the release itself,
   // and the snap can happen right then instead of waiting for a poll.
@@ -1125,7 +936,7 @@ protected:
     // Unlike an XDG move, a compositor keybind can keep delivering motion
     // throughout its drag. Those events are not a release.
     if (compositorDrag_ && (dragButtonDown_ == true ||
-        QGuiApplication::keyboardModifiers().testFlag(Qt::MetaModifier)))
+        QGuiApplication::keyboardModifiers().testFlag(kPlatformWindowModifier)))
       return;
     finishDrag();
   }
@@ -1133,7 +944,7 @@ protected:
   void watchCompositorDrag(Qt::KeyboardModifiers modifiers) {
     // Super+mouse is consumed by Hyprland, so arm the same geometry watch
     // when Super reaches a hovered pin, including entering with it held.
-    if (hovered_ && modifiers.testFlag(Qt::MetaModifier))
+    if (hovered_ && modifiers.testFlag(kPlatformWindowModifier))
       beginDragWatch(true);
   }
 
@@ -1144,7 +955,7 @@ protected:
 
   void finishDragFromSnapshot() {
     dragWatchTimer_.stop();
-    closeButtonWatch();
+    buttonWatch_.stop();
     // One last look at the true final position; the last poll can be a
     // frame behind it.
     const QRect rect = ownCompositorRect();
@@ -1325,14 +1136,13 @@ protected:
       QString error;
       const QString saved = sharedPinPath(path, shared, error);
       if (!saved.isEmpty())
-        static_cast<void>(revealFileInFolder(saved, error));
+        static_cast<void>(pinhost::revealFile(saved, error));
       return ActionResult{error, saved, {}};
     }, {});
   }
 
   void reopenInEditor() {
-    runAction([program = QCoreApplication::applicationFilePath(), path = path_,
-               document = pinDocument_]() mutable -> ActionResult {
+    runAction([path = path_, document = pinDocument_]() mutable -> ActionResult {
       QString error;
       if (!document)
         document = copyPinDocument(path, error);
@@ -1340,7 +1150,7 @@ protected:
         return {error, {}, {}};
       const QStringList arguments{QStringLiteral("--file"), document->path(),
                                    QStringLiteral("--pin-document"), document->path()};
-      if (!QProcess::startDetached(program, arguments))
+      if (!launchOmacap(arguments))
         return {QStringLiteral("Could not start OmaCap"), {}, document};
       return {{}, {}, document};
     }, {});
@@ -1452,7 +1262,7 @@ protected:
       return;
     }
     if (event->key() == Qt::Key_Meta) {
-      watchCompositorDrag(event->modifiers() | Qt::MetaModifier);
+      watchCompositorDrag(event->modifiers() | kPlatformWindowModifier);
       event->accept();
       return;
     }
@@ -1462,7 +1272,7 @@ protected:
     }
     // Closing transfers keyboard focus to the next pin, which need not have
     // received a pointer-enter event before the next key press arrives.
-    if (event->key() == Qt::Key_W && event->modifiers() == Qt::MetaModifier) {
+    if (event->key() == Qt::Key_W && event->modifiers() == kPlatformWindowModifier) {
       if (!dismissActiveOverlay())
         close();
       return;
@@ -1528,7 +1338,7 @@ protected:
     tiltAnimation_.stop();
     dragWatchTimer_.stop();
     stackWatchTimer_.stop();
-    closeButtonWatch();
+    buttonWatch_.stop();
     // The compositor may still list this window while it closes, so it is
     // excluded by name rather than trusted to be gone.
     static_cast<void>(QtConcurrent::run(&pinPool(),
@@ -1739,7 +1549,7 @@ private:
   QRect dragPreviousRect_;
   QRect dragScreen_;
   QHash<QString, QPoint> commandedTargets_;
-  QVector<QPair<int, QSocketNotifier *>> buttonWatches_;
+  pinhost::PrimaryButtonWatch buttonWatch_;
   QRect snapSpot_;
   bool spreadActive_ = false;
   bool dragMoved_ = false;
@@ -1752,7 +1562,7 @@ private:
 
 } // namespace
 
-int runPinnedCapture(const QString &path, PinLifetime lifetime) {
+QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime) {
   QImage image;
   {
     StartupTimingScope timing("load pin display image");
@@ -1763,24 +1573,25 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
   }
   if (image.isNull()) {
     qWarning("omacap: could not load pinned image %s", qUtf8Printable(path));
-    return 1;
+    return nullptr;
   }
 
-  PinWindow window(std::move(image), path, pinFrameSize({}), lifetime);
-  if (!window.hasPinLock()) {
+  auto pin = std::make_unique<PinWindow>(std::move(image), path, pinFrameSize({}), lifetime);
+  if (!pin->hasPinLock()) {
     qWarning("omacap: could not lock pinned image %s", qUtf8Printable(path));
-    return 1;
+    return nullptr;
   }
-  auto *settle = new QTimer(&window);
+  PinWindow *window = pin.get();
+  auto *settle = new QTimer(window);
   settle->setSingleShot(true);
   settle->setInterval(50);
   using PlacementResult = QPair<QRect, QVector<CompositorPin>>;
-  auto *watcher = new QFutureWatcher<PlacementResult>(&window);
-  QObject::connect(watcher, &QFutureWatcher<PlacementResult>::finished, &window,
-                   [&window, watcher, settle, attempts = 0]() mutable {
+  auto *watcher = new QFutureWatcher<PlacementResult>(window);
+  QObject::connect(watcher, &QFutureWatcher<PlacementResult>::finished, window,
+                   [window, watcher, settle, attempts = 0]() mutable {
     const auto result = watcher->result();
     if (!result.first.isEmpty()) {
-      window.setPlacementSnapshot(result.first, result.second);
+      window->setPlacementSnapshot(result.first, result.second);
       startupTimingMark("pin placement complete");
       watcher->deleteLater();
       settle->deleteLater();
@@ -1792,9 +1603,9 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
     }
   });
   auto screen = std::make_shared<QRect>();
-  QObject::connect(settle, &QTimer::timeout, &window, [&window, watcher, screen] {
-    const QString title = window.windowTitle();
-    const QSize frame = window.size();
+  QObject::connect(settle, &QTimer::timeout, window, [window, watcher, screen] {
+    const QString title = window->windowTitle();
+    const QSize frame = window->size();
     const QRect geometry = *screen;
     watcher->setFuture(QtConcurrent::run(&pinPool(), [title, frame, screen = geometry]() -> PlacementResult {
       PinPlacement placement;
@@ -1804,11 +1615,7 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
                               [&](const CompositorPin &pin) { return pin.title == title; });
       if (own == placement.pins.end())
         return {};
-      if (!own->floating && !hyprDispatch(pinFloatDispatch(own->address)))
-        return {};
-      if (!own->pinned && !hyprDispatch(pinPinDispatch(own->address)))
-        return {};
-      if (!preservePinFrame(own->address))
+      if (!pinhost::adopt(*own))
         return {};
       // A new capture is the front of the idle deck. Keep an already-open
       // fan exposed, and never rearrange pins during somebody else's drag.
@@ -1822,14 +1629,14 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
       return {screen, placement.pins};
     }));
   });
-  auto *monitor = new QFutureWatcher<CompositorMonitor>(&window);
-  QObject::connect(monitor, &QFutureWatcher<CompositorMonitor>::finished, &window,
-                   [&window, monitor, watcher, settle, screen, attempts = 0]() mutable {
+  auto *monitor = new QFutureWatcher<pinhost::Monitor>(window);
+  QObject::connect(monitor, &QFutureWatcher<pinhost::Monitor>::finished, window,
+                   [window, monitor, watcher, settle, screen, attempts = 0]() mutable {
     const auto result = monitor->result();
     *screen = result.workArea;
     if (screen->isEmpty() && ++attempts < 10) {
-      QTimer::singleShot(50, &window, [monitor] {
-        monitor->setFuture(QtConcurrent::run(&pinPool(), [] { return compositorMonitor(compositorMonitors()); }));
+      QTimer::singleShot(50, window, [monitor] {
+        monitor->setFuture(QtConcurrent::run(&pinPool(), [] { return monitorAt(pinhost::monitors()); }));
       });
       return;
     }
@@ -1840,31 +1647,17 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
       watcher->deleteLater();
       return;
     }
-    window.setFixedSize(pinFrameSize(result.geometry.size()));
+    window->setFixedSize(pinFrameSize(result.geometry.size()));
     settle->start();
   });
-  // Register before mapping: a post-capture preview must not take keyboard
-  // focus from the app the user is returning to. Hovering subsequently
-  // follows normal mouse focus so pin shortcuts target the hovered capture.
-  const auto applyRules = [] {
-    bool ok = false;
-    const QString output = runForOutput(
-        QStringLiteral("hyprctl"),
-        {QStringLiteral("eval"),
-         QStringLiteral("hl.window_rule({ name = \"omacap-pins\", "
-                        "match = { class = \"^omacap$\", title = \"^omacap-pin [0-9]+$\" }, "
-                        "float = true, pin = true, no_initial_focus = true, "
-                        "no_follow_mouse = false, border_size = 0, rounding = 0, "
-                        "no_shadow = true, no_blur = true, no_dim = true })")}, &ok);
-    return ok && !output.contains(QStringLiteral("error"), Qt::CaseInsensitive);
-  };
-  auto *rules = new QFutureWatcher<bool>(&window);
-  QObject::connect(rules, &QFutureWatcher<bool>::finished, &window,
-                   [&window, rules, monitor, applyRules, attempts = 0]() mutable {
+  // The desktop's rules come first, so the pin maps already configured.
+  auto *rules = new QFutureWatcher<bool>(window);
+  QObject::connect(rules, &QFutureWatcher<bool>::finished, window,
+                   [window, rules, monitor, attempts = 0]() mutable {
     if (!rules->result()) {
       if (++attempts < 3) {
-        QTimer::singleShot(50, &window, [rules, applyRules] {
-          rules->setFuture(QtConcurrent::run(&pinPool(), applyRules));
+        QTimer::singleShot(50, window, [rules] {
+          rules->setFuture(QtConcurrent::run(&pinPool(), pinhost::prepare));
         });
       } else {
         qWarning("omacap: could not configure floating pin window");
@@ -1873,11 +1666,18 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
       return;
     }
     rules->deleteLater();
-    window.show();
+    window->show();
     monitor->setFuture(QtConcurrent::run(&pinPool(), [] {
-      return compositorMonitor(compositorMonitors());
+      return monitorAt(pinhost::monitors());
     }));
   });
-  rules->setFuture(QtConcurrent::run(&pinPool(), applyRules));
+  rules->setFuture(QtConcurrent::run(&pinPool(), pinhost::prepare));
+  return pin.release();
+}
+
+int runPinnedCapture(const QString &path, PinLifetime lifetime) {
+  const std::unique_ptr<QWidget> pin(openPinnedCapture(path, lifetime));
+  if (!pin)
+    return 1;
   return QApplication::exec();
 }

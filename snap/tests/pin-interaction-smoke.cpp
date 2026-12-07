@@ -285,7 +285,7 @@ bool runPinRevealSmoke(QString &error) {
   // folder via xdg-open, never an unrelated generic FileManager1 provider.
   if (!write(QStringLiteral("default-app"), "org.example.OtherBrowser.desktop\n") ||
       !QFile::remove(files.filePath(QStringLiteral("bus-ok"))) ||
-      !revealFileInFolder(saved, error) ||
+      !pinhost::revealFile(saved, error) ||
       !QTest::qWaitFor([&] { return !read(QStringLiteral("open-args")).isEmpty(); }, 2000) ||
       !read(QStringLiteral("bus-args")).contains("\norg.example.OtherBrowser\n") ||
       read(QStringLiteral("open-args")) !=
@@ -312,7 +312,7 @@ bool runPinRevealSmoke(QString &error) {
   if (!QFile::remove(files.filePath(QStringLiteral("xdg-open"))))
     return false;
   QString launchError;
-  if (revealFileInFolder(saved, launchError) || launchError.isEmpty()) {
+  if (pinhost::revealFile(saved, launchError) || launchError.isEmpty()) {
     error = QStringLiteral("A missing file browser launcher did not report failure");
     return false;
   }
@@ -601,7 +601,7 @@ bool runPinInteractionSmoke(QString &error) {
       clients.push_back(QJsonObject{
           {QStringLiteral("class"), QStringLiteral("omacap")},
           {QStringLiteral("title"), pin.title},
-          {QStringLiteral("address"), pin.address},
+          {QStringLiteral("address"), pin.handle},
           {QStringLiteral("at"), QJsonArray{pin.rect.x(), pin.rect.y()}},
           {QStringLiteral("size"), QJsonArray{pin.rect.width(), pin.rect.height()}},
           {QStringLiteral("floating"), true}, {QStringLiteral("pinned"), true}});
