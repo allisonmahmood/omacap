@@ -3,28 +3,40 @@
  *  thread, and these run on workers that editor teardown can wait on, so
  *  nothing here may wait for the main thread. $OMACAP_PASTEBOARD names a
  *  private pasteboard to use instead, so checks never touch the user's
- *  clipboard. */
+ *  clipboard; naming the general one there is refused. */
 #include "capture.hpp"
 #include "png.hpp"
 
 #include <QBuffer>
 #include <QFile>
+#include <QImageReader>
 #include <QtEnvironmentVariables>
 
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 
+#include <limits>
+
 namespace {
-/// The pasteboard OmaCap copies to and pastes from.
-NSPasteboard *pasteboard() {
+/// The pasteboard OmaCap copies to and pastes from; nil with `error` set
+/// when $OMACAP_PASTEBOARD names the general one, which only its absence
+/// may mean.
+NSPasteboard *pasteboard(QString &error) {
   const QString name = qEnvironmentVariable("OMACAP_PASTEBOARD");
-  return name.isEmpty() ? NSPasteboard.generalPasteboard
-                        : [NSPasteboard pasteboardWithName:name.toNSString()];
+  if (name.isEmpty())
+    return NSPasteboard.generalPasteboard;
+  if ([name.toNSString() isEqualToString:NSPasteboardNameGeneral]) {
+    error = QStringLiteral("OMACAP_PASTEBOARD may not name the general pasteboard");
+    return nil;
+  }
+  return [NSPasteboard pasteboardWithName:name.toNSString()];
 }
 
 /// Replaces what the pasteboard holds with `data` as `type`.
 bool writeToPasteboard(NSData *data, NSPasteboardType type, QString &error) {
-  NSPasteboard *board = pasteboard();
+  NSPasteboard *board = pasteboard(error);
+  if (!board)
+    return false;
   [board clearContents];
   if (![board setData:data forType:type]) {
     error = QStringLiteral("Could not write to the clipboard");
@@ -33,18 +45,44 @@ bool writeToPasteboard(NSData *data, NSPasteboardType type, QString &error) {
   return true;
 }
 
-/// Decodes what Qt cannot (TIFF, HEIC and the rest ImageIO reads), in sRGB.
+/// Whether a `width` x `height` picture may be decoded: a size QImage holds,
+/// within the budget Qt keeps for its own readers (allocationLimit(), off
+/// when 0).
+bool withinDecodeBudget(qint64 width, qint64 height) {
+  if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4 ||
+      height > std::numeric_limits<int>::max())
+    return false;
+  const qint64 budget = qint64(QImageReader::allocationLimit()) << 20;
+  return budget == 0 || width * height * 4 <= budget;
+}
+
+/// Decodes what Qt cannot (TIFF, HEIC and the rest ImageIO reads), in sRGB,
+/// once its header shows it fits the decode budget.
 QImage decodeWithImageIO(NSData *data) {
   CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
   if (!source)
     return {};
-  CGImageRef picture = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+  NSDictionary *properties =
+      CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));
+  NSNumber *declaredWidth = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
+  NSNumber *declaredHeight = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
+  CGImageRef picture = nullptr;
+  if (withinDecodeBudget(declaredWidth.longLongValue, declaredHeight.longLongValue)) {
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
+    picture = CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  }
   CFRelease(source);
   if (!picture)
     return {};
   const auto width = CGImageGetWidth(picture);
   const auto height = CGImageGetHeight(picture);
-  QImage image(int(width), int(height), QImage::Format_ARGB32_Premultiplied);
+  QImage image;
+  if (withinDecodeBudget(qint64(width), qint64(height)))
+    image = QImage(int(width), int(height), QImage::Format_ARGB32_Premultiplied);
+  if (image.isNull()) {
+    CGImageRelease(picture);
+    return {};
+  }
   image.fill(Qt::transparent);
   CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   // Format_ARGB32_Premultiplied is premultiplied ARGB in host byte order.
@@ -75,7 +113,9 @@ bool loadClipboardImage(QImage &image, QString &error) {
   image = {};
   error.clear();
   @autoreleasepool {
-    NSPasteboard *board = pasteboard();
+    NSPasteboard *board = pasteboard(error);
+    if (!board)
+      return false;
     // A file copied in Finder comes with its icon as an image: the file is
     // what the user means.
     NSArray<NSURL *> *files =
@@ -89,19 +129,28 @@ bool loadClipboardImage(QImage &image, QString &error) {
       if (!image.isNull())
         return true;
     }
-    image = decode([board dataForType:NSPasteboardTypePNG]);
-    if (!image.isNull())
-      return true;
-    // Then any other picture, in the order the copying app ranked them.
-    NSArray *readable = CFBridgingRelease(CGImageSourceCopyTypeIdentifiers());
-    bool offered = files.count > 0;
-    for (NSPasteboardType type in board.types) {
-      if (![readable containsObject:type])
-        continue;
-      offered = true;
-      image = decode([board dataForType:type]);
+    // Then a PNG, from any item, so one that is damaged hides none after it.
+    NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
+    for (NSPasteboardItem *item in items) {
+      image = decode([item dataForType:NSPasteboardTypePNG]);
       if (!image.isNull())
         return true;
+    }
+    // Then any other picture, item by item, in the order the copying app
+    // ranked each one's types.
+    NSArray *readable = CFBridgingRelease(CGImageSourceCopyTypeIdentifiers());
+    bool offered = files.count > 0;
+    for (NSPasteboardItem *item in items) {
+      for (NSPasteboardType type in item.types) {
+        if (![readable containsObject:type])
+          continue;
+        offered = true;
+        if ([type isEqualToString:NSPasteboardTypePNG])
+          continue;
+        image = decode([item dataForType:type]);
+        if (!image.isNull())
+          return true;
+      }
     }
     error = offered ? QStringLiteral("Clipboard image could not be decoded")
                     : QStringLiteral("Clipboard does not contain an image");
@@ -143,7 +192,9 @@ bool copyTextToClipboard(const QString &text, QString &error) {
     return false;
   }
   @autoreleasepool {
-    NSPasteboard *board = pasteboard();
+    NSPasteboard *board = pasteboard(error);
+    if (!board)
+      return false;
     [board clearContents];
     if (![board setString:text.toNSString() forType:NSPasteboardTypeString]) {
       error = QStringLiteral("Could not write to the clipboard");

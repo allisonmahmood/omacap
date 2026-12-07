@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -21,18 +22,23 @@
 #include <QPainter>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtEnvironmentVariables>
 #include <QtTest/QTest>
 #include <QUrl>
 
 #include <ImageIO/ImageIO.h>
+#include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
+#include <future>
 #include <tuple>
 #include <utility>
 
@@ -299,21 +305,80 @@ bool samePixels(const QImage &a, const QImage &b) {
   return true;
 }
 
-/// `image` encoded by ImageIO as `type`, a UTI such as `public.tiff`.
-QByteArray encodeWithImageIO(const QImage &image, CFStringRef type) {
-  CGImageRef picture = image.convertToFormat(QImage::Format_RGB32).toCGImage();
+/// `picture` encoded by ImageIO as `type`, a UTI such as `public.tiff`,
+/// with its colour space's profile.
+QByteArray encodeWithImageIO(CGImageRef picture, CFStringRef type) {
   CFMutableDataRef data = CFDataCreateMutable(nullptr, 0);
   CGImageDestinationRef destination = CGImageDestinationCreateWithData(data, type, 1, nullptr);
   bool encoded = false;
-  if (destination) {
+  if (destination && picture) {
     CGImageDestinationAddImage(destination, picture, nullptr);
     encoded = CGImageDestinationFinalize(destination);
-    CFRelease(destination);
   }
-  CGImageRelease(picture);
+  if (destination)
+    CFRelease(destination);
   const QByteArray bytes = encoded ? QByteArray::fromCFData(data) : QByteArray();
   CFRelease(data);
   return bytes;
+}
+
+QByteArray encodeWithImageIO(const QImage &image, CFStringRef type) {
+  CGImageRef picture = image.convertToFormat(QImage::Format_RGB32).toCGImage();
+  const QByteArray bytes = encodeWithImageIO(picture, type);
+  if (picture)
+    CGImageRelease(picture);
+  return bytes;
+}
+
+/// A `side` px square PNG tagged Display P3, every pixel holding `p3`'s
+/// numbers as they are.
+QByteArray displayP3Png(int side, QColor p3) {
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+  CGContextRef context =
+      CGBitmapContextCreate(nullptr, side, side, 8, 0, space, kCGImageAlphaNoneSkipLast);
+  CGColorSpaceRelease(space);
+  if (!context)
+    return {};
+  auto *pixels = static_cast<uchar *>(CGBitmapContextGetData(context));
+  const size_t stride = CGBitmapContextGetBytesPerRow(context);
+  for (int y = 0; y < side; ++y)
+    for (int x = 0; x < side; ++x) {
+      uchar *pixel = pixels + size_t(y) * stride + size_t(x) * 4;
+      pixel[0] = uchar(p3.red());
+      pixel[1] = uchar(p3.green());
+      pixel[2] = uchar(p3.blue());
+      pixel[3] = 255;
+    }
+  CGImageRef picture = CGBitmapContextCreateImage(context);
+  CGContextRelease(context);
+  const QByteArray png = encodeWithImageIO(picture, CFSTR("public.png"));
+  if (picture)
+    CGImageRelease(picture);
+  return png;
+}
+
+/// `p3`'s numbers in Display P3 as sRGB ones, as ColorSync matches them.
+QColor displayP3InSrgb(QColor p3) {
+  CGColorSpaceRef from = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+  CGColorSpaceRef to = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  const CGFloat components[] = {p3.redF(), p3.greenF(), p3.blueF(), 1};
+  CGColorRef color = CGColorCreate(from, components);
+  CGColorRef matched =
+      CGColorCreateCopyByMatchingToColorSpace(to, kCGRenderingIntentDefault, color, nullptr);
+  const CGFloat *rgb = CGColorGetComponents(matched);
+  const auto unit = [](CGFloat value) { return float(std::clamp<CGFloat>(value, 0, 1)); };
+  const QColor srgb = QColor::fromRgbF(unit(rgb[0]), unit(rgb[1]), unit(rgb[2]));
+  CGColorRelease(matched);
+  CGColorRelease(color);
+  CGColorSpaceRelease(to);
+  CGColorSpaceRelease(from);
+  return srgb;
+}
+
+/// The largest difference between two colours in any channel, 0–255.
+int channelDistance(QColor a, QColor b) {
+  return std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()),
+                   std::abs(a.blue() - b.blue())});
 }
 
 /// The colour profile ImageIO finds in the picture at `path`, by name.
@@ -448,12 +513,88 @@ bool checkClipboard(QString &error) {
     return false;
   }
 
+  // A damaged PNG in the first item hides no good one in the second.
+  const auto pngItem = [](const QByteArray &bytes) {
+    id item = send(send(send(objcClass("NSPasteboardItem"), "alloc"), "init"), "autorelease");
+    send<BOOL>(item, "setData:forType:", bytes.toNSData(), QStringLiteral("public.png").toNSString());
+    return item;
+  };
+  const id items[] = {pngItem(QByteArrayLiteral("\x89PNG\r\n\x1a\ndamaged")), pngItem(onBoard)};
+  send<long>(board, "clearContents");
+  if (!send<BOOL>(board, "writeObjects:",
+                  send(objcClass("NSArray"), "arrayWithObjects:count:", items, 2ul))) {
+    error = QStringLiteral("Could not put two PNG items on the private pasteboard");
+    return false;
+  }
+  if (const auto [pasted, failure] = paste(); !samePixels(pasted, picture)) {
+    error = QStringLiteral("A damaged first PNG hid the good second one: %1").arg(failure);
+    return false;
+  }
+
+  // What only ImageIO reads keeps to the decode budget Qt keeps for its own
+  // readers: under a 1 MiB limit, a 1024 px square TIFF (4 MiB) is refused.
+  {
+    const int limit = QImageReader::allocationLimit();
+    const auto restoreLimit = qScopeGuard([limit] { QImageReader::setAllocationLimit(limit); });
+    QImageReader::setAllocationLimit(1);
+    QImage large(1024, 1024, QImage::Format_RGB32);
+    large.fill(QColor(90, 90, 200));
+    send<long>(board, "clearContents");
+    if (!put(encodeWithImageIO(large, CFSTR("public.tiff")), QStringLiteral("public.tiff"))) {
+      error = QStringLiteral("Could not put the large TIFF fixture on the private pasteboard");
+      return false;
+    }
+    if (const auto [pasted, failure] = paste();
+        !pasted.isNull() || failure != QStringLiteral("Clipboard image could not be decoded")) {
+      error = QStringLiteral("A TIFF beyond the decode budget was decoded (%1x%2): %3")
+                  .arg(pasted.width())
+                  .arg(pasted.height())
+                  .arg(failure);
+      return false;
+    }
+  }
+
+  // $OMACAP_PASTEBOARD naming the general pasteboard is refused, not used.
+  // Pasting is what is tried, so a regression reads the user's clipboard
+  // and never writes it.
+  {
+    qputenv("OMACAP_PASTEBOARD",
+            QString::fromNSString(
+                send<NSString *>(send(pasteboardClass, "generalPasteboard"), "name"))
+                .toUtf8());
+    const auto backToPrivate = qScopeGuard([board] {
+      qputenv("OMACAP_PASTEBOARD", QString::fromNSString(send<NSString *>(board, "name")).toUtf8());
+    });
+    if (const auto [pasted, failure] = paste();
+        !pasted.isNull() || !failure.contains(QStringLiteral("general pasteboard"))) {
+      error = QStringLiteral("OMACAP_PASTEBOARD naming the general pasteboard was not refused: %1")
+                  .arg(failure);
+      return false;
+    }
+  }
+
   if (const long generalAfter =
           send<long>(send(pasteboardClass, "generalPasteboard"), "changeCount");
       generalAfter != generalBefore) {
     error = QStringLiteral("The user's clipboard changed (change count %1 to %2)")
                 .arg(generalBefore)
                 .arg(generalAfter);
+    return false;
+  }
+  return true;
+}
+
+/// Rows are found before each is read left to right: a tall line whose top
+/// falls between a heading's and its smaller label's, level with both, still
+/// leaves the two on one row.
+bool checkReadingOrder(QString &error) {
+  const QString order = ocrReadingOrder({
+      {QRectF(0.05, 0.30, 0.40, 0.10), QStringLiteral("Quarterly report")},
+      {QRectF(0.70, 0.38, 0.10, 0.02), QStringLiteral("Page 7")},
+      {QRectF(0.50, 0.36, 0.10, 0.44), QStringLiteral("Sidebar")},
+  });
+  if (const QString wanted = QStringLiteral("Quarterly report Page 7\nSidebar"); order != wanted) {
+    error = QStringLiteral("Lines read as \"%1\", expected \"%2\"").arg(order, wanted);
     return false;
   }
   return true;
@@ -499,11 +640,48 @@ bool checkTextRecognition(QString &error) {
   return true;
 }
 
+/// Counts NSWorkspace's desktopImageURLForScreen: calls while it lives, and
+/// those made off the main thread, which AppKit forbids.
+class DesktopReadProbe {
+public:
+  DesktopReadProbe()
+      : method_(class_getInstanceMethod(objc_getClass("NSWorkspace"),
+                                        sel_registerName("desktopImageURLForScreen:"))) {
+    if (method_)
+      original_ = method_setImplementation(method_, reinterpret_cast<IMP>(&record));
+  }
+  ~DesktopReadProbe() {
+    if (method_)
+      method_setImplementation(method_, original_);
+  }
+  DesktopReadProbe(const DesktopReadProbe &) = delete;
+  DesktopReadProbe &operator=(const DesktopReadProbe &) = delete;
+
+  [[nodiscard]] bool installed() const { return method_ != nullptr; }
+  [[nodiscard]] int reads() const { return reads_; }
+  [[nodiscard]] int offMain() const { return offMain_; }
+
+private:
+  static id record(id workspace, SEL selector, id screen) {
+    ++reads_;
+    if (!pthread_main_np())
+      ++offMain_;
+    return reinterpret_cast<id (*)(id, SEL, id)>(original_)(workspace, selector, screen);
+  }
+
+  Method method_;
+  static inline IMP original_ = nullptr;
+  static inline std::atomic<int> reads_ = 0;
+  static inline std::atomic<int> offMain_ = 0;
+};
+
 /// The desktop picture, given as $OMACAP_THEME_ROOT's `background`: a small
-/// picture Qt reads passes as it is; a large PNG and a HEIC become one cached
-/// sRGB JPEG each, made once per version of the file; a dynamic desktop and a
-/// folder give none. Unset, the live desktop's answer is none or a picture
-/// Qt reads at backdrop size.
+/// sRGB picture Qt reads passes as it is; a large PNG, a HEIC and a small
+/// Display P3 PNG become one cached sRGB JPEG each, made once per version of
+/// the file, even one rewritten in place; links in the cache are replaced,
+/// never followed; a dynamic desktop and a folder give none. Unset, AppKit is
+/// asked only on the main thread, a worker waits for it within a bound, and
+/// the answer is none or a picture Qt reads at backdrop size.
 bool checkWallpaper(QString &error) {
   const QByteArray previousTheme = qgetenv("OMACAP_THEME_ROOT");
   const auto restore = qScopeGuard([&previousTheme] {
@@ -622,6 +800,133 @@ bool checkWallpaper(QString &error) {
     return false;
   }
 
+  // A small PNG in Display P3 is redrawn in sRGB, not passed as it is: Qt
+  // would paint its P3 numbers as sRGB ones. Both fixtures are padded to one
+  // length past IEND, which readers ignore, for the rewrite below.
+  const QColor warm(204, 102, 51);
+  const QColor cool(51, 102, 204);
+  QByteArray warmPng = displayP3Png(64, warm);
+  QByteArray coolPng = displayP3Png(64, cool);
+  const qsizetype padded = std::max(warmPng.size(), coolPng.size());
+  warmPng.resize(padded, '\0');
+  coolPng.resize(padded, '\0');
+  const auto writeFile = [](const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+  };
+  // Why `path` is not a 64 px sRGB JPEG in the backdrop store showing `p3`
+  // as ColorSync converts it; empty when it is.
+  const auto notInSrgb = [&](const QString &path, QColor p3) {
+    const QImage image(path);
+    const QColor wanted = displayP3InSrgb(p3);
+    const QColor shown = image.isNull() ? QColor() : image.pixelColor(32, 32);
+    if (QFileInfo(path).absolutePath() == backdrops &&
+        colorProfile(path) == QStringLiteral("sRGB IEC61966-2.1") &&
+        image.size() == QSize(64, 64) && channelDistance(shown, wanted) <= 4)
+      return QString();
+    return QStringLiteral("%1 (%2, %3x%4, %5 where %6 was wanted)")
+        .arg(path, colorProfile(path))
+        .arg(image.width())
+        .arg(image.height())
+        .arg(shown.name(), wanted.name());
+  };
+  if (channelDistance(displayP3InSrgb(warm), warm) < 10 ||
+      channelDistance(displayP3InSrgb(cool), cool) < 10) {
+    error = QStringLiteral("The Display P3 fixtures' colours look the same in sRGB");
+    return false;
+  }
+  if (!QFile::remove(background) || warmPng.isEmpty() || !writeFile(background, warmPng)) {
+    error = QStringLiteral("Could not write the Display P3 wallpaper fixture");
+    return false;
+  }
+  const QString warmCached = wallpaper();
+  if (const QString wrong = notInSrgb(warmCached, warm); !wrong.isEmpty()) {
+    error = QStringLiteral("A small Display P3 PNG was not redrawn in sRGB: %1").arg(wrong);
+    return false;
+  }
+
+  // Rewritten in place with the same length and modification time, it is
+  // redrawn: its inode and change time name the cached JPEG too.
+  const QByteArray backgroundName = QFile::encodeName(background);
+  struct stat before{};
+  struct stat after{};
+  if (::stat(backgroundName.constData(), &before) != 0 || !writeFile(background, coolPng)) {
+    error = QStringLiteral("Could not rewrite the Display P3 wallpaper in place");
+    return false;
+  }
+  const timespec sameModification[] = {{0, UTIME_OMIT}, before.st_mtimespec};
+  if (::utimensat(AT_FDCWD, backgroundName.constData(), sameModification, 0) != 0 ||
+      ::stat(backgroundName.constData(), &after) != 0 || after.st_ino != before.st_ino ||
+      after.st_size != before.st_size ||
+      after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec ||
+      after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec) {
+    error = QStringLiteral("The rewritten wallpaper did not keep its inode, size and "
+                           "modification time");
+    return false;
+  }
+  const QString coolCached = wallpaper();
+  if (const QString wrong = notInSrgb(coolCached, cool);
+      coolCached == warmCached || !wrong.isEmpty()) {
+    error = QStringLiteral("A wallpaper rewritten in place kept its old JPEG: %1")
+                .arg(wrong.isEmpty() ? coolCached : wrong);
+    return false;
+  }
+
+  // A link in the backdrop store is replaced, never followed: a cached JPEG
+  // linked to a file outside it leaves that file untouched, and a link to
+  // nothing creates nothing there.
+  QTemporaryDir outside;
+  const QString target = outside.filePath(QStringLiteral("target.jpg"));
+  const QByteArray targetName = QFile::encodeName(target);
+  const timespec longAgo[] = {{978307200, 0}, {978307200, 0}};
+  struct stat targetBefore{};
+  if (!outside.isValid() || !writeFile(target, QByteArrayLiteral("not a wallpaper")) ||
+      ::utimensat(AT_FDCWD, targetName.constData(), longAgo, 0) != 0 ||
+      ::stat(targetName.constData(), &targetBefore) != 0) {
+    error = QStringLiteral("Could not write the file outside the backdrop store");
+    return false;
+  }
+  const auto regularFile = [](const QString &path) {
+    struct stat info{};
+    return ::lstat(QFile::encodeName(path).constData(), &info) == 0 && S_ISREG(info.st_mode);
+  };
+  if (!QFile::remove(coolCached) || !QFile::link(target, coolCached)) {
+    error = QStringLiteral("Could not link the cached JPEG outside the backdrop store");
+    return false;
+  }
+  const QString relinked = wallpaper();
+  struct stat targetAfter{};
+  QFile targetFile(target);
+  if (relinked != coolCached || !regularFile(relinked) || !notInSrgb(relinked, cool).isEmpty() ||
+      ::stat(targetName.constData(), &targetAfter) != 0 ||
+      targetAfter.st_mtimespec.tv_sec != targetBefore.st_mtimespec.tv_sec ||
+      !targetFile.open(QIODevice::ReadOnly) ||
+      targetFile.readAll() != QByteArrayLiteral("not a wallpaper")) {
+    error = QStringLiteral("A link in place of a cached JPEG was followed: %1 gave %2")
+                .arg(coolCached, relinked);
+    return false;
+  }
+  const QString missing = outside.filePath(QStringLiteral("missing.jpg"));
+  struct stat missingInfo{};
+  if (!QFile::remove(coolCached) || !QFile::link(missing, coolCached)) {
+    error = QStringLiteral("Could not leave a dangling link in the backdrop store");
+    return false;
+  }
+  if (const QString remade = wallpaper();
+      remade != coolCached || !regularFile(remade) || !notInSrgb(remade, cool).isEmpty() ||
+      ::lstat(QFile::encodeName(missing).constData(), &missingInfo) == 0) {
+    error = QStringLiteral("A dangling link in place of a cached JPEG was written through: "
+                           "%1 gave %2")
+                .arg(coolCached, remade);
+    return false;
+  }
+  if (const QStringList parts = QDir(backdrops).entryList({QStringLiteral("*.part")});
+      !parts.isEmpty()) {
+    error = QStringLiteral("Partial JPEGs were left in the backdrop store: %1")
+                .arg(parts.join(u", "));
+    return false;
+  }
+
   // A dynamic desktop is a property list naming pictures, not a picture.
   QFile::remove(background);
   QFile dynamic(background);
@@ -641,8 +946,46 @@ bool checkWallpaper(QString &error) {
     return false;
   }
 
+  // The live desktop. AppKit is asked only on the main thread: a worker has
+  // it asked there while the event loop turns, as under the editor...
   qunsetenv("OMACAP_THEME_ROOT");
-  if (const QString live = wallpaper(); !live.isEmpty()) {
+  const DesktopReadProbe probe;
+  if (!probe.installed()) {
+    error = QStringLiteral("NSWorkspace has no desktopImageURLForScreen: to watch");
+    return false;
+  }
+  const QFuture<QString> asked = QtConcurrent::run([] { return currentWallpaperPath(); });
+  if (!QTest::qWaitFor([&asked] { return asked.isFinished(); }, 5000)) {
+    error = QStringLiteral("A worker asking for the live wallpaper did not finish");
+    return false;
+  }
+  const QString live = currentWallpaperPath();
+  // ...and while the main thread is blocked on it, gives up within its bound
+  // and answers from the main thread's last reading.
+  std::promise<QString> answer;
+  std::future<QString> answered = answer.get_future();
+  QElapsedTimer blockedFor;
+  blockedFor.start();
+  QThreadPool::globalInstance()->start([&answer] { answer.set_value(currentWallpaperPath()); });
+  const QString blocked = answered.get();
+  const qint64 waited = blockedFor.elapsed();
+  const auto screens = send<unsigned long>(send(objcClass("NSScreen"), "screens"), "count");
+  if (probe.offMain() > 0 || (screens > 0 && probe.reads() == 0)) {
+    error = QStringLiteral("AppKit was asked for the desktop picture %1 times off the main "
+                           "thread and %2 in all, with %3 screens")
+                .arg(probe.offMain())
+                .arg(probe.reads())
+                .arg(screens);
+    return false;
+  }
+  if (asked.result() != live || blocked != live || waited > 3000) {
+    error = QStringLiteral("The live wallpaper was \"%1\" on the main thread, \"%2\" from a "
+                           "worker and \"%3\" from one it blocked for %4 ms")
+                .arg(live, asked.result(), blocked)
+                .arg(waited);
+    return false;
+  }
+  if (!live.isEmpty()) {
     const QSize size = QImageReader(live).size();
     if (!size.isValid() || std::max(size.width(), size.height()) > 3840) {
       error = QStringLiteral("The desktop's wallpaper is not a picture Qt reads at backdrop "
@@ -658,5 +1001,5 @@ bool checkWallpaper(QString &error) {
 bool runMacPlatformSmoke(QString &error) {
   return checkKeyText(error) && checkPaths(error) && checkRuntimeDirectorySafety(error) &&
          checkStatusKeyText(error) && checkRefusals(error) && checkClipboard(error) &&
-         checkTextRecognition(error) && checkWallpaper(error);
+         checkReadingOrder(error) && checkTextRecognition(error) && checkWallpaper(error);
 }

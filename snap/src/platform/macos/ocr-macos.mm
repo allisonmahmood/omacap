@@ -6,51 +6,60 @@
 #include "capture.hpp"
 
 #include <QPainter>
+#include <QRectF>
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 #include <vector>
 
 #import <Vision/Vision.h>
 
 namespace {
-/// One recognized line, in Vision's normalized space (y = 0 is the bottom).
-struct Line {
-  CGRect box;
-  QString text;
-};
-
 /// Whether two lines share a row: their vertical bands overlap by at least
 /// half of the shorter one.
-bool sameRow(const CGRect &a, const CGRect &b) {
-  const CGFloat overlap = std::min(CGRectGetMaxY(a), CGRectGetMaxY(b)) -
-                          std::max(CGRectGetMinY(a), CGRectGetMinY(b));
-  return overlap >= 0.5 * std::min(a.size.height, b.size.height);
-}
-
-/// Lines in reading order: rows top to bottom, each left to right, joined
-/// by a space within a row and a newline between rows.
-QString readingOrder(std::vector<Line> lines) {
-  std::ranges::sort(lines, [](const Line &a, const Line &b) {
-    return CGRectGetMaxY(a.box) > CGRectGetMaxY(b.box);
-  });
-  QStringList rows;
-  for (auto start = lines.begin(); start != lines.end();) {
-    // A row is the top-most line left and every later one level with it.
-    auto end = std::find_if(start + 1, lines.end(), [&](const Line &line) {
-      return !sameRow(start->box, line.box);
-    });
-    std::sort(start, end, [](const Line &a, const Line &b) {
-      return CGRectGetMinX(a.box) < CGRectGetMinX(b.box);
-    });
-    QStringList row;
-    for (auto line = start; line != end; ++line)
-      row << line->text;
-    rows << row.join(u' ');
-    start = end;
-  }
-  return rows.join(u'\n').trimmed();
+bool sameRow(const QRectF &a, const QRectF &b) {
+  const qreal overlap = std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top());
+  return overlap >= 0.5 * std::min(a.height(), b.height());
 }
 } // namespace
+
+/// Recognized lines (boxes in any space with y growing down) in reading
+/// order: rows top to bottom, each left to right, joined by a space within a
+/// row and a newline between rows. omacap-mac-tests reaches it through
+/// mac-platform-smoke.hpp.
+QString ocrReadingOrder(std::vector<std::pair<QRectF, QString>> lines) {
+  std::ranges::sort(lines, {}, [](const auto &line) { return line.first.top(); });
+  // Each row is as tall as the line that opened it, the top-most, so a tall
+  // line cannot stretch one row over the next. A line joins the level row
+  // whose middle is nearest its own, or opens one below the rest.
+  struct Row {
+    QRectF band;
+    std::vector<std::pair<QRectF, QString>> lines;
+  };
+  std::vector<Row> rows;
+  for (auto &line : lines) {
+    const auto distance = [&line](const Row &row) {
+      return std::abs(row.band.center().y() - line.first.center().y());
+    };
+    Row *row = nullptr;
+    for (Row &open : rows)
+      if (sameRow(open.band, line.first) && (!row || distance(open) < distance(*row)))
+        row = &open;
+    if (!row)
+      row = &rows.emplace_back(Row{line.first, {}});
+    row->lines.push_back(std::move(line));
+  }
+  QStringList text;
+  for (Row &row : rows) {
+    std::ranges::sort(row.lines, {}, [](const auto &line) { return line.first.left(); });
+    QStringList words;
+    for (const auto &line : row.lines)
+      words << line.second;
+    text << words.join(u' ');
+  }
+  return text.join(u'\n').trimmed();
+}
 
 QString recognizeText(const QImage &image, QString &error) {
   if (image.isNull()) {
@@ -87,13 +96,17 @@ QString recognizeText(const QImage &image, QString &error) {
       return {};
     }
 
-    std::vector<Line> lines;
+    // Vision's boxes are normalized with y = 0 at the bottom; flipped here.
+    std::vector<std::pair<QRectF, QString>> lines;
     for (VNRecognizedTextObservation *observation in request.results) {
       NSString *text = [observation topCandidates:1].firstObject.string;
+      const CGRect box = observation.boundingBox;
       if (text.length > 0)
-        lines.push_back({observation.boundingBox, QString::fromNSString(text)});
+        lines.emplace_back(QRectF(box.origin.x, 1 - CGRectGetMaxY(box), box.size.width,
+                                  box.size.height),
+                           QString::fromNSString(text));
     }
-    const QString text = readingOrder(std::move(lines));
+    const QString text = ocrReadingOrder(std::move(lines));
     if (text.isEmpty())
       error = QStringLiteral("No text found in selection");
     return text;
