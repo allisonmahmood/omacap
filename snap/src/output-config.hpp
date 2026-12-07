@@ -44,5 +44,6 @@ struct OutputConfig {
  *  solid backdrop instead of the overlay's see-through dim. */
 [[nodiscard]] bool loadEditorWindowBackdropOpaque(const QString &filePath);
 
-/** ~/.config/omacap/omacap.conf (XDG config location). */
+/** `omacap/omacap.conf` under platformConfigRoot(): ~/.config on Linux,
+ *  ~/Library/Application Support on macOS. */
 [[nodiscard]] QString defaultConfigPath();

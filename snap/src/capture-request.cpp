@@ -3,6 +3,7 @@
 
 #include "cli-path.hpp"
 #include "output-config.hpp"
+#include "platform-traits.hpp"
 #include "recording-state.hpp"
 
 #include <QCommandLineParser>
@@ -97,8 +98,12 @@ resolveCaptureRequest(const QCommandLineParser &parser) {
     return refuse(QStringLiteral("An image file cannot be combined with a capture mode"));
   if (request.clipboardInput && (!request.filePath.isEmpty() || requestedModes > 0))
     return refuse(QStringLiteral("Clipboard input cannot be combined with another target"));
+  if (!kPlatformScrollCapture && request.captureMode == Mode::Scroll)
+    return refuse(QStringLiteral("Scroll capture is not available on this platform"));
   // Record mode picks an area for the video process; it captures nothing.
   request.recordPicker = parser.isSet(QStringLiteral("record-picker"));
+  if (!kPlatformRecord && request.recordPicker)
+    return refuse(QStringLiteral("Recording is not available on this platform"));
   if (request.recordPicker &&
       (request.editingImage() || requestedModes > 0 ||
        request.quickOutputMode != QuickOutputMode::None))

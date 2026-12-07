@@ -1,5 +1,5 @@
-/** @fileoverview Hyprland's platform.hpp, platformStateRoot(), and the
- *  Omarchy wallpaper backdrop-assets.hpp offers. */
+/** @fileoverview Hyprland's platform.hpp, platformStateRoot(),
+ *  platformConfigRoot(), and the Omarchy wallpaper backdrop-assets.hpp offers. */
 #include "platform.hpp"
 #include "platform-traits.hpp"
 
@@ -68,4 +68,8 @@ QString currentWallpaperPath() {
 
 QString platformStateRoot() {
   return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+}
+
+QString platformConfigRoot() {
+  return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
 }

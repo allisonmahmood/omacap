@@ -47,7 +47,8 @@ struct CaptureRequestError {
 };
 
 /// Resolves a processed `parser` (configureCaptureCommandLine) into one
-/// request. Refuses conflicting options, and anything but a pin while a
-/// recording is in progress.
+/// request. Refuses conflicting options, what the platform cannot do
+/// (platform-traits.hpp), and anything but a pin while a recording is in
+/// progress.
 [[nodiscard]] std::expected<CaptureRequest, CaptureRequestError>
 resolveCaptureRequest(const QCommandLineParser &parser);

@@ -18,3 +18,5 @@ inline constexpr Qt::Key kPlatformWindowKey = Qt::Key_Meta;
 inline QString platformKeyText(const QString &text) { return text; }
 /// Where OmaCap keeps state between runs (`omacap/` under it).
 [[nodiscard]] QString platformStateRoot();
+/// Where the user's config lives (`omacap/omacap.conf` under it).
+[[nodiscard]] QString platformConfigRoot();

@@ -98,4 +98,19 @@ exports and spotlight sampling cannot disagree.
   `timeout`, and lists it in `omacapRuntimeDir()/notifications` under that file's lock, as
   the video process's `sendNotification()` does: `?` before sending, then the id it prints.
 
+### macOS
+
+Omasnap is Hyprland-only; OmaCap also builds this directory for macOS, as `OmaCap.app`
+(`../macos/`). `OMACAP_PLATFORM` picks `src/platform/hyprland` or `src/platform/macos`
+at link time. Shared code has no `#ifdef`: it branches only on the constants in each
+platform's `platform-traits.hpp`, which fold away, so the Hyprland build carries none of
+macOS.
+
+- Scroll capture and record mode are Linux's; the command line refuses them on macOS.
+- State, recents, backdrops and the config live in `~/Library/Application Support/omacap/`
+  (`OMACAP_STATE_DIR` overrides it), runtime files in `~/Library/Caches/omacap/run/`
+  (`OMACAP_RUNTIME_DIR`). Nothing goes in `~/Library/Preferences`.
+- libdeflate is built in (CMake fetches 1.27).
+- Key hints read as macOS writes them: Ctrl+Shift+S is ⌘⇧S.
+
 `README.md` in this directory is upstream's, kept for reference.

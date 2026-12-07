@@ -1,12 +1,38 @@
 cmake_minimum_required(VERSION 3.24)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OMACAP_VERSION LIMIT_COUNT 1)
+if(CMAKE_HOST_APPLE)
+  # Apple silicon on macOS 15 or later. Set before project() so the
+  # toolchain is configured for them.
+  set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 15.0 CACHE STRING "")
+endif()
 project(omacap VERSION ${OMACAP_VERSION} LANGUAGES C CXX)
-# The desktop layer snap/ links: the directory under snap/src/platform.
-set(OMACAP_PLATFORM hyprland)
 include(GNUInstallDirs)
 include(CTest)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
+
+# macOS builds the screenshot side alone, as OmaCap.app (macos/); recording
+# and the video editor are Linux's.
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 23)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+  add_compile_options($<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  set(OMACAP_PLATFORM macos)
+  find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Core Gui Widgets Network Test)
+  # RecordRequest only: the picker's record mode is Linux's (kPlatformRecord).
+  add_library(omacap-ipc STATIC src/record-request.cpp src/record-request.h)
+  target_include_directories(omacap-ipc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_features(omacap-ipc PUBLIC cxx_std_23)
+  target_link_libraries(omacap-ipc PUBLIC Qt6::Core)
+  add_subdirectory(snap)
+  add_subdirectory(macos)
+  return()
+endif()
+
+# The desktop layer snap/ links: the directory under snap/src/platform.
+set(OMACAP_PLATFORM hyprland)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS
   Concurrent Core DBus Gui Widgets Qml Quick QuickControls2 Multimedia OpenGL Network Test)

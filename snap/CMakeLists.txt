@@ -52,6 +52,46 @@ set(OMASNAP_PLATFORM_LIBS
   PkgConfig::WaylandClient
   PkgConfig::Libdeflate
 )
+elseif(OMACAP_PLATFORM STREQUAL "macos")
+# No package manager to lean on: build libdeflate into the app.
+include(FetchContent)
+FetchContent_Declare(libdeflate
+  URL https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.27.tar.gz
+  URL_HASH SHA256=ba2050017be82bac2b18b0bb0e27f1991fc2365cbe5ad5582e05371c617ab1cb
+)
+# libdeflate's option()s take these only under CMP0077.
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(LIBDEFLATE_BUILD_SHARED_LIB OFF)
+set(LIBDEFLATE_BUILD_GZIP OFF)
+set(LIBDEFLATE_BUILD_TESTS OFF)
+FetchContent_MakeAvailable(libdeflate)
+
+set(OMASNAP_PLATFORM_SOURCES
+  src/platform/macos/capture-macos.mm
+  src/platform/macos/clipboard-macos.mm
+  src/platform/macos/host-hooks.hpp
+  src/platform/macos/host-hooks.mm
+  src/platform/macos/ocr-macos.mm
+  src/platform/macos/overlay-surface-macos.mm
+  src/platform/macos/paths-macos.mm
+  src/platform/macos/pin-host-macos.mm
+  src/platform/macos/platform-traits.hpp
+  src/platform/macos/screen-permission.hpp
+  src/platform/macos/screen-permission.mm
+  src/platform/macos/stubs-macos.cpp
+  src/platform/macos/wallpaper-macos.mm
+)
+set(OMASNAP_PLATFORM_LIBS
+  Qt6::Network
+  libdeflate::libdeflate_static
+  "-framework AppKit"
+  "-framework Carbon"
+  "-framework CoreGraphics"
+  "-framework ImageIO"
+  "-framework QuartzCore"
+  "-framework ScreenCaptureKit"
+  "-framework Vision"
+)
 endif()
 
 set(OMASNAP_SHARED
@@ -182,7 +222,7 @@ target_link_libraries(omasnap-core PUBLIC
 # Public so every target that links the core, or reuses its precompiled header, sees the same version.
 target_compile_definitions(omasnap-core PUBLIC OMACAP_VERSION="${PROJECT_VERSION}")
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND OMACAP_PLATFORM STREQUAL "hyprland")
 qt_add_executable(omasnap-smoke
   tests/scroll-focus-smoke.cpp
   tests/scroll-focus-smoke.hpp
@@ -248,4 +288,39 @@ target_link_libraries(omasnap-smoke PRIVATE omasnap-core Qt6::Test)
 target_precompile_headers(omasnap-smoke REUSE_FROM omasnap-core)
 add_test(NAME omasnap-smoke COMMAND omasnap-smoke)
 set_tests_properties(omasnap-smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# The smoke suites that need no desktop, plus macOS's own platform checks.
+# The binary keeps itself out of ~/Library (mac-main.cpp).
+if(BUILD_TESTING AND OMACAP_PLATFORM STREQUAL "macos")
+qt_add_executable(omacap-mac-tests
+  tests/mac-main.cpp
+  tests/mac-platform-smoke.cpp
+  tests/mac-platform-smoke.hpp
+  tests/cut-mapping-smoke.cpp
+  tests/cut-mapping-smoke.hpp
+  tests/cut-smoke.cpp
+  tests/cut-smoke.hpp
+  tests/look-smoke.cpp
+  tests/look-smoke.hpp
+  tests/palette-config-smoke.cpp
+  tests/palette-config-smoke.hpp
+  tests/pin-layout-smoke.cpp
+  tests/pin-layout-smoke.hpp
+  tests/png-smoke.cpp
+  tests/png-smoke.hpp
+  tests/stitch-smoke.cpp
+  tests/stitch-smoke.hpp
+  tests/stroke-smoothing-smoke.cpp
+  tests/stroke-smoothing-smoke.hpp
+)
+target_include_directories(omacap-mac-tests PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+)
+target_compile_options(omacap-mac-tests PRIVATE -Wall -Wextra -Wpedantic)
+# omacap-mac-ui sends the notifications shared code asks for (macos/ui/toast.mm).
+target_link_libraries(omacap-mac-tests PRIVATE omasnap-core omacap-mac-ui Qt6::Test)
+target_precompile_headers(omacap-mac-tests REUSE_FROM omasnap-core)
+add_test(NAME omacap-mac-tests COMMAND omacap-mac-tests)
+set_tests_properties(omacap-mac-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

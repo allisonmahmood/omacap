@@ -25,6 +25,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 | `packaging/`, `CMakeLists.txt`, a new dependency | CI's fresh-container install. A dependency missing from `PKGBUILD.in` only shows there. |
 | `snap/`, the picker, the screenshot editor | `build/snap/omasnap-smoke`. Desktop if the picker's pointer, monitor or layer-surface handling changed: `tests/picker-nested.sh` runs it on two monitors in the nested Hyprland. The picker on a real session is checked by hand. |
 | `qml/`, the video editor | Tests: the preview is compared with the export. |
+| `macos/`, `snap/src/platform/macos/` | On a Mac: `ctest --test-dir build` (`omacap-mac-tests`, offscreen, kept out of `~/Library`) and `QT_QPA_PLATFORM=offscreen OmaCap.app/Contents/MacOS/OmaCap --self-check out.png`, which renders through the bundle and checks the PNG it writes. Shared `snap/` changes need this too. |
 | A release | `./scripts/verify-release.sh --publish VERSION`, see [Releasing](releasing.md). Never publish a draft that hasn't passed it. |
 
 ## The proof bar

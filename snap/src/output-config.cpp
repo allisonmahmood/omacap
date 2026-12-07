@@ -1,10 +1,10 @@
 /** @fileoverview Screenshot destination and filename pattern from the user's
  *  INI config. */
 #include "output-config.hpp"
+#include "platform-traits.hpp"
 
 #include <QDir>
 #include <QSettings>
-#include <QStandardPaths>
 
 OutputConfig loadOutputConfig(const QString &filePath) {
   OutputConfig config;
@@ -97,6 +97,5 @@ bool loadEditorWindowBackdropOpaque(const QString &filePath) {
 }
 
 QString defaultConfigPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
-         QStringLiteral("/omacap/omacap.conf");
+  return platformConfigRoot() + QStringLiteral("/omacap/omacap.conf");
 }
