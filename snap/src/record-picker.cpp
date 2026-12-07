@@ -1,30 +1,9 @@
-/** @fileoverview Record-mode devices and requests. */
+/** @fileoverview Record-mode requests, and the devices a choice may still
+ *  name. Listing devices is platform glue (listRecordDevices()). */
 #include "record-picker.hpp"
-
-#include <QAudioDevice>
-#include <QCameraDevice>
-#include <QMediaDevices>
 
 #include <algorithm>
 #include <cmath>
-
-RecordDevices listRecordDevices() {
-  RecordDevices devices;
-  for (const QAudioDevice &device : QMediaDevices::audioInputs()) {
-    const QString id = QString::fromUtf8(device.id());
-    if (!id.contains(QStringLiteral("monitor")))
-      devices.mics.push_back({id, device.description()});
-  }
-  for (const QCameraDevice &device : QMediaDevices::videoInputs())
-    devices.cameras.push_back(
-        {QString::fromUtf8(device.id()), device.description()});
-  const QString fallback = QString::fromUtf8(QMediaDevices::defaultAudioInput().id());
-  if (std::ranges::any_of(devices.mics, [&](const RecordDevice &mic) {
-        return mic.id == fallback;
-      }))
-    devices.defaultMic = fallback;
-  return devices;
-}
 
 RecordChoices availableChoices(RecordChoices choices,
                                const RecordDevices &devices) {

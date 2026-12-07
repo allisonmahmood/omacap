@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OMACAP_VERSION LIMIT_COUNT 1)
 project(omacap VERSION ${OMACAP_VERSION} LANGUAGES C CXX)
+# The desktop layer snap/ links: the directory under snap/src/platform.
+set(OMACAP_PLATFORM hyprland)
 include(GNUInstallDirs)
 include(CTest)
 set(CMAKE_AUTOMOC ON)

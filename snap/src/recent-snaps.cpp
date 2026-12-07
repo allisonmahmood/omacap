@@ -4,6 +4,7 @@
 #include "backdrop-assets.hpp"
 #include "capture.hpp"
 #include "capture-state.hpp"
+#include "platform-traits.hpp"
 #include "startup-timing.hpp"
 
 #include <QDateTime>
@@ -15,7 +16,6 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QUuid>
-#include <QStandardPaths>
 #include <QLatin1StringView>
 #include <QStringList>
 
@@ -76,8 +76,7 @@ bool waitForPendingCaptures(const QDir &dir, const QString &id = {}) {
 QString recentSnapsDirectory() {
   QString root = qEnvironmentVariable("OMACAP_RECENT_DIR");
   if (root.isEmpty()) {
-    const QString state =
-        QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+    const QString state = platformStateRoot();
     if (state.isEmpty())
       return {};
     root = QDir(state).filePath(QStringLiteral("omacap/recent"));

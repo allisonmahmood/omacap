@@ -1,4 +1,8 @@
 # Omasnap-derived core, built as part of OmaCap (see VENDORED.md).
+# Shared sources build on every platform. OMACAP_PLATFORM picks, at link time,
+# the directory under src/platform whose files define what the shared headers
+# declare for that desktop.
+if(OMACAP_PLATFORM STREQUAL "hyprland")
 find_package(PkgConfig REQUIRED)
 find_package(LayerShellQt REQUIRED)
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
@@ -27,15 +31,35 @@ foreach(PROTOCOL_XML IN LISTS PROTOCOL_XMLS)
   list(APPEND PROTOCOL_SOURCES "${PROTOCOL_HEADER}" "${PROTOCOL_CODE}")
 endforeach()
 
-add_library(omasnap-core STATIC
+set(OMASNAP_PLATFORM_SOURCES
+  src/platform/hyprland/capture-hyprland.cpp
+  src/platform/hyprland/instance-lock.cpp
+  src/platform/hyprland/overlay-dismissal.cpp
+  src/platform/hyprland/overlay-surface-hyprland.cpp
+  src/platform/hyprland/pin-host-hyprland.cpp
+  src/platform/hyprland/platform-hyprland.cpp
+  src/platform/hyprland/platform-traits.hpp
+  src/platform/hyprland/record-devices.cpp
+  src/platform/hyprland/recording-state.cpp
+  src/platform/hyprland/scroll-inject.cpp
+  src/platform/hyprland/surface-capture.cpp
+  ${PROTOCOL_SOURCES}
+)
+set(OMASNAP_PLATFORM_LIBS
+  Qt6::Multimedia
+  LayerShellQt::Interface
+  PkgConfig::WaylandClient
+  PkgConfig::Libdeflate
+)
+endif()
+
+set(OMASNAP_SHARED
   src/card-stack.hpp
   src/cli-path.cpp
   src/cli-path.hpp
   src/icons.cpp
   src/icons.hpp
-  src/instance-lock.cpp
   src/instance-lock.hpp
-  src/overlay-dismissal.cpp
   src/overlay-dismissal.hpp
   src/pin-file.cpp
   src/pin-file.hpp
@@ -45,6 +69,8 @@ add_library(omasnap-core STATIC
   src/png.hpp
   src/capture.cpp
   src/capture.hpp
+  src/capture-request.cpp
+  src/capture-request.hpp
   src/cut.cpp
   src/cut.hpp
   src/palette-config.cpp
@@ -57,7 +83,6 @@ add_library(omasnap-core STATIC
   src/look.hpp
   src/record-picker.cpp
   src/record-picker.hpp
-  src/recording-state.cpp
   src/recording-state.hpp
   src/recent-snaps.cpp
   src/recent-snaps.hpp
@@ -73,7 +98,6 @@ add_library(omasnap-core STATIC
   src/chrome-theme.hpp
   src/eyedropper.cpp
   src/eyedropper.hpp
-  src/surface-capture.cpp
   src/stitch.cpp
   src/stitch.hpp
   src/text-band.cpp
@@ -82,13 +106,11 @@ add_library(omasnap-core STATIC
   src/auto-capture.hpp
   src/scroll-capture.cpp
   src/scroll-capture.hpp
-  src/scroll-inject.cpp
   src/scroll-inject.hpp
   src/startup-timing.cpp
   src/startup-timing.hpp
   src/stroke-smoothing.cpp
   src/stroke-smoothing.hpp
-  ${PROTOCOL_SOURCES}
   src/editor.cpp
   src/editor-choosers.cpp
   src/editor-look.cpp
@@ -98,7 +120,11 @@ add_library(omasnap-core STATIC
   src/snap-main.hpp
   src/pin.cpp
   src/pin.hpp
+  src/pin-host.hpp
+  src/platform/overlay-surface.hpp
+  src/platform/platform.hpp
 )
+add_library(omasnap-core STATIC ${OMASNAP_SHARED} ${OMASNAP_PLATFORM_SOURCES})
 qt_add_resources(omasnap-core "capture-fonts"
   PREFIX "/fonts"
   BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
@@ -139,6 +165,8 @@ target_precompile_headers(omasnap-core PRIVATE
 target_include_directories(omasnap-core PUBLIC
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${OMACAP_PLATFORM}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
 )
 target_compile_features(omasnap-core PUBLIC cxx_std_23)
 target_compile_options(omasnap-core PRIVATE -Wall -Wextra -Wpedantic)
@@ -147,11 +175,8 @@ target_link_libraries(omasnap-core PUBLIC
   Qt6::Concurrent
   Qt6::Core
   Qt6::Gui
-  Qt6::Multimedia
   Qt6::Widgets
-  LayerShellQt::Interface
-  PkgConfig::WaylandClient
-  PkgConfig::Libdeflate
+  ${OMASNAP_PLATFORM_LIBS}
 )
 
 # Public so every target that links the core, or reuses its precompiled header, sees the same version.
