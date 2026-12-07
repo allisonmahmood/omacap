@@ -1,11 +1,13 @@
 #include "mac-platform-smoke.hpp"
 
+#include "backdrop-assets.hpp"
 #include "capture-request.hpp"
 #include "capture.hpp"
 #include "cli-path.hpp"
 #include "editor.hpp"
 #include "output-config.hpp"
 #include "platform-traits.hpp"
+#include "png.hpp"
 #include "video-ipc.h"
 
 #include <QApplication>
@@ -14,13 +16,24 @@
 #include <QEnterEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QImageReader>
+#include <QPainter>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtEnvironmentVariables>
 #include <QtTest/QTest>
+#include <QUrl>
 
+#include <ImageIO/ImageIO.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <sys/stat.h>
 
+#include <algorithm>
+#include <cstdlib>
+#include <tuple>
 #include <utility>
 
 static_assert(!kPlatformRecord && !kPlatformScrollCapture);
@@ -238,9 +251,412 @@ bool checkRefusals(QString &error) {
   }
   return true;
 }
+
+/// Sends an Objective-C message from C++: `send<long>(board, "changeCount")`.
+template <typename Result = id, typename... Arguments>
+Result send(id receiver, const char *selector, Arguments... arguments) {
+  return reinterpret_cast<Result (*)(id, SEL, Arguments...)>(objc_msgSend)(
+      receiver, sel_registerName(selector), arguments...);
+}
+
+id objcClass(const char *name) { return reinterpret_cast<id>(objc_getClass(name)); }
+
+/// Drains what the Objective-C calls in its scope autoreleased.
+class AutoreleasePool {
+public:
+  AutoreleasePool() : pool_(send(send(objcClass("NSAutoreleasePool"), "alloc"), "init")) {}
+  ~AutoreleasePool() { send<void>(pool_, "drain"); }
+  AutoreleasePool(const AutoreleasePool &) = delete;
+  AutoreleasePool &operator=(const AutoreleasePool &) = delete;
+
+private:
+  id pool_;
+};
+
+/// Runs `work` on Qt's worker pool and waits, as the editor's copies, OCR
+/// and wallpaper lookup run.
+template <typename Work> auto onWorker(Work work) {
+  return QtConcurrent::run(std::move(work)).result();
+}
+
+/// Opaque, every pixel distinct, so a swapped channel or flipped row shows.
+QImage pixelFixture(QColor tint) {
+  QImage image(37, 23, QImage::Format_RGB32);
+  for (int y = 0; y < image.height(); ++y)
+    for (int x = 0; x < image.width(); ++x)
+      image.setPixel(x, y, qRgb((x * 7 + tint.red()) % 256, (y * 11 + tint.green()) % 256,
+                                ((x + y) * 3 + tint.blue()) % 256));
+  return image;
+}
+
+bool samePixels(const QImage &a, const QImage &b) {
+  if (a.size() != b.size())
+    return false;
+  for (int y = 0; y < a.height(); ++y)
+    for (int x = 0; x < a.width(); ++x)
+      if (a.pixel(x, y) != b.pixel(x, y))
+        return false;
+  return true;
+}
+
+/// `image` encoded by ImageIO as `type`, a UTI such as `public.tiff`.
+QByteArray encodeWithImageIO(const QImage &image, CFStringRef type) {
+  CGImageRef picture = image.convertToFormat(QImage::Format_RGB32).toCGImage();
+  CFMutableDataRef data = CFDataCreateMutable(nullptr, 0);
+  CGImageDestinationRef destination = CGImageDestinationCreateWithData(data, type, 1, nullptr);
+  bool encoded = false;
+  if (destination) {
+    CGImageDestinationAddImage(destination, picture, nullptr);
+    encoded = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+  }
+  CGImageRelease(picture);
+  const QByteArray bytes = encoded ? QByteArray::fromCFData(data) : QByteArray();
+  CFRelease(data);
+  return bytes;
+}
+
+/// The colour profile ImageIO finds in the picture at `path`, by name.
+/// Qt's JPEG reader does not report one.
+QString colorProfile(const QString &path) {
+  CFURLRef url = QUrl::fromLocalFile(path).toCFURL();
+  CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+  CFRelease(url);
+  if (!source)
+    return {};
+  CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr);
+  CFRelease(source);
+  if (!properties)
+    return {};
+  const auto name =
+      static_cast<CFStringRef>(CFDictionaryGetValue(properties, kCGImagePropertyProfileName));
+  const QString profile = name ? QString::fromCFString(name) : QString();
+  CFRelease(properties);
+  return profile;
+}
+
+/// Copies and pastes from a worker through a private pasteboard named by
+/// $OMACAP_PASTEBOARD: PNG and text round-trip exactly, a copied PNG file
+/// goes over byte for byte, TIFF decodes, and a copied image file wins over
+/// the icon Finder puts beside it. The user's clipboard never changes.
+bool checkClipboard(QString &error) {
+  AutoreleasePool pool;
+  id pasteboardClass = objcClass("NSPasteboard");
+  const long generalBefore = send<long>(send(pasteboardClass, "generalPasteboard"), "changeCount");
+  id board = send(pasteboardClass, "pasteboardWithUniqueName");
+  qputenv("OMACAP_PASTEBOARD", QString::fromNSString(send<NSString *>(board, "name")).toUtf8());
+  const auto release = qScopeGuard([board] {
+    qunsetenv("OMACAP_PASTEBOARD");
+    send<void>(board, "releaseGlobally");
+  });
+  const auto put = [board](const QByteArray &bytes, const QString &type) {
+    return send<BOOL>(board, "setData:forType:", bytes.toNSData(), type.toNSString());
+  };
+
+  const QImage picture = pixelFixture(QColor(10, 200, 90));
+  const auto [pngCopied, pngPasted, pngError] = onWorker([picture] {
+    QString failure;
+    QImage pasted;
+    const bool copied =
+        copyImageToClipboard(picture, failure) && loadClipboardImage(pasted, failure);
+    return std::tuple{copied, pasted, failure};
+  });
+  if (!pngCopied || !samePixels(pngPasted, picture)) {
+    error = QStringLiteral("A copied image did not paste back unchanged: %1").arg(pngError);
+    return false;
+  }
+  const QByteArray onBoard =
+      QByteArray::fromNSData(
+          send<NSData *>(board, "dataForType:", QStringLiteral("public.png").toNSString()));
+  if (!onBoard.startsWith("\x89PNG")) {
+    error = QStringLiteral("The clipboard does not hold the image as public.png");
+    return false;
+  }
+
+  QTemporaryDir scratch;
+  const QString pngPath = scratch.filePath(QStringLiteral("copied.png"));
+  QFile pngFile(pngPath);
+  const QByteArray pngBytes = onBoard + QByteArrayLiteral("trailing bytes only a copy keeps");
+  if (!scratch.isValid() || !pngFile.open(QIODevice::WriteOnly) ||
+      pngFile.write(pngBytes) != pngBytes.size()) {
+    error = QStringLiteral("Could not write the PNG file fixture");
+    return false;
+  }
+  pngFile.close();
+  if (const QString failure = onWorker([pngPath] {
+        QString copyError;
+        return copyPngFileToClipboard(pngPath, copyError) ? QString() : copyError;
+      });
+      !failure.isEmpty() ||
+      QByteArray::fromNSData(
+          send<NSData *>(board, "dataForType:", QStringLiteral("public.png").toNSString())) !=
+          pngBytes) {
+    error = QStringLiteral("A PNG file did not reach the clipboard byte for byte: %1").arg(failure);
+    return false;
+  }
+
+  const QString text = QStringLiteral(u"Grüße, 文字 ✓\nsecond line");
+  if (const QString failure = onWorker([text] {
+        QString copyError;
+        return copyTextToClipboard(text, copyError) ? QString() : copyError;
+      });
+      !failure.isEmpty() ||
+      QString::fromNSString(send<NSString *>(board, "stringForType:",
+                                 QStringLiteral("public.utf8-plain-text").toNSString())) != text) {
+    error = QStringLiteral("Copied text did not paste back unchanged: %1").arg(failure);
+    return false;
+  }
+  const auto paste = [] {
+    return onWorker([] {
+      QImage pasted;
+      QString failure;
+      return std::pair{loadClipboardImage(pasted, failure) ? pasted : QImage(), failure};
+    });
+  };
+  if (const auto [pasted, failure] = paste();
+      !pasted.isNull() || failure != QStringLiteral("Clipboard does not contain an image")) {
+    error = QStringLiteral("Text on the clipboard was taken for an image: %1").arg(failure);
+    return false;
+  }
+
+  const QImage tiffPicture = pixelFixture(QColor(160, 20, 240));
+  send<long>(board, "clearContents");
+  if (!put(encodeWithImageIO(tiffPicture, CFSTR("public.tiff")), QStringLiteral("public.tiff"))) {
+    error = QStringLiteral("Could not put the TIFF fixture on the private pasteboard");
+    return false;
+  }
+  if (const auto [pasted, failure] = paste(); !samePixels(pasted, tiffPicture)) {
+    error = QStringLiteral("A TIFF on the clipboard did not paste unchanged: %1").arg(failure);
+    return false;
+  }
+
+  // As Finder copies a file: its URL, and its icon as an image beside it.
+  const QImage filePicture = pixelFixture(QColor(250, 120, 0));
+  const QString filePath = scratch.filePath(QStringLiteral("finder copy.png"));
+  send<long>(board, "clearContents");
+  if (!filePicture.save(filePath) ||
+      !put(QUrl::fromLocalFile(filePath).toEncoded(), QStringLiteral("public.file-url")) ||
+      !put(encodeWithImageIO(tiffPicture, CFSTR("public.tiff")), QStringLiteral("public.tiff"))) {
+    error = QStringLiteral("Could not put the copied file fixture on the private pasteboard");
+    return false;
+  }
+  if (const auto [pasted, failure] = paste(); !samePixels(pasted, filePicture)) {
+    error = QStringLiteral("A copied image file pasted as %1 instead of its picture: %2")
+                .arg(samePixels(pasted, tiffPicture) ? QStringLiteral("its icon")
+                                                     : QStringLiteral("something else"),
+                     failure);
+    return false;
+  }
+
+  if (const long generalAfter =
+          send<long>(send(pasteboardClass, "generalPasteboard"), "changeCount");
+      generalAfter != generalBefore) {
+    error = QStringLiteral("The user's clipboard changed (change count %1 to %2)")
+                .arg(generalBefore)
+                .arg(generalAfter);
+    return false;
+  }
+  return true;
+}
+
+/// Vision reads rendered text from a worker, in reading order: rows top to
+/// bottom, each left to right.
+bool checkTextRecognition(QString &error) {
+  QImage page(1400, 280, QImage::Format_ARGB32_Premultiplied);
+  page.fill(Qt::white);
+  {
+    QPainter painter(&page);
+    painter.setPen(Qt::black);
+    QFont font = annotationTextFont(0, TextFont::InterDisplay);
+    font.setPixelSize(44);
+    painter.setFont(font);
+    painter.drawText(QPointF(1000, 90), QStringLiteral("Page 7"));
+    painter.drawText(QPointF(40, 210), QStringLiteral("Revenue grew steadily"));
+    painter.drawText(QPointF(40, 90), QStringLiteral("Quarterly report"));
+  }
+  const QString wanted = QStringLiteral("Quarterly report Page 7\nRevenue grew steadily");
+  if (const auto [text, failure] = onWorker([page] {
+        QString recognizeError;
+        QString recognized = recognizeText(page, recognizeError);
+        return std::pair{recognized, recognizeError};
+      });
+      text != wanted) {
+    error = QStringLiteral("Vision read \"%1\" (%2), expected \"%3\"").arg(text, failure, wanted);
+    return false;
+  }
+
+  QImage blank(400, 200, QImage::Format_RGB32);
+  blank.fill(Qt::white);
+  if (const auto [text, failure] = onWorker([blank] {
+        QString recognizeError;
+        QString recognized = recognizeText(blank, recognizeError);
+        return std::pair{recognized, recognizeError};
+      });
+      !text.isEmpty() || failure != QStringLiteral("No text found in selection")) {
+    error = QStringLiteral("A blank image read as \"%1\" (%2)").arg(text, failure);
+    return false;
+  }
+  return true;
+}
+
+/// The desktop picture, given as $OMACAP_THEME_ROOT's `background`: a small
+/// picture Qt reads passes as it is; a large PNG and a HEIC become one cached
+/// sRGB JPEG each, made once per version of the file; a dynamic desktop and a
+/// folder give none. Unset, the live desktop's answer is none or a picture
+/// Qt reads at backdrop size.
+bool checkWallpaper(QString &error) {
+  const QByteArray previousTheme = qgetenv("OMACAP_THEME_ROOT");
+  const auto restore = qScopeGuard([&previousTheme] {
+    previousTheme.isNull() ? qunsetenv("OMACAP_THEME_ROOT")
+                           : qputenv("OMACAP_THEME_ROOT", previousTheme);
+  });
+  QTemporaryDir theme;
+  if (!theme.isValid()) {
+    error = QStringLiteral("No temporary theme directory");
+    return false;
+  }
+  qputenv("OMACAP_THEME_ROOT", theme.path().toUtf8());
+  const QString background = QDir(theme.path()).filePath(QStringLiteral("background"));
+  const auto wallpaper = [] { return onWorker([] { return currentWallpaperPath(); }); };
+  const auto inode = [](const QString &path) {
+    struct stat info{};
+    return ::stat(QFile::encodeName(path).constData(), &info) == 0 ? info.st_ino : ino_t{};
+  };
+  const QString backdrops =
+      QDir(qEnvironmentVariable("OMACAP_STATE_DIR")).filePath(QStringLiteral("omacap/backdrops"));
+  // A cached JPEG in the backdrop store, downscaled to 3840 px and in sRGB.
+  const auto transcoded = [&](const QString &path, const QString &what) {
+    QFile file(path);
+    const QImage image(path);
+    const QString profile = colorProfile(path);
+    if (QFileInfo(path).absolutePath() != backdrops ||
+        !QFileInfo(path).fileName().startsWith(QStringLiteral("macos-wallpaper-")) ||
+        !file.open(QIODevice::ReadOnly) || !file.read(3).startsWith("\xFF\xD8\xFF") ||
+        std::max(image.width(), image.height()) != 3840 ||
+        profile != QStringLiteral("sRGB IEC61966-2.1")) {
+      error = QStringLiteral("%1 did not become a 3840 px sRGB JPEG in the backdrop store: %2 "
+                             "(%3x%4, %5)")
+                  .arg(what, path)
+                  .arg(image.width())
+                  .arg(image.height())
+                  .arg(profile);
+      return false;
+    }
+    return true;
+  };
+
+  QImage small(64, 64, QImage::Format_RGB32);
+  small.fill(QColor(200, 30, 40));
+  if (!small.save(background, "PNG") ||
+      wallpaper() != QFileInfo(background).canonicalFilePath()) {
+    error = QStringLiteral("A small PNG wallpaper did not pass as it is: %1").arg(wallpaper());
+    return false;
+  }
+
+  // Red left, blue right, so the downscale is checked the right way round.
+  QImage large(5000, 2500, QImage::Format_RGB32);
+  large.fill(QColor(220, 20, 20));
+  QPainter(&large).fillRect(2500, 0, 2500, 2500, QColor(20, 20, 220));
+  QFile largeFile(background);
+  if (!largeFile.open(QIODevice::WriteOnly) || !writePng(large, largeFile)) {
+    error = QStringLiteral("Could not write the large wallpaper fixture");
+    return false;
+  }
+  largeFile.close();
+  const QString largeCached = wallpaper();
+  if (!transcoded(largeCached, QStringLiteral("A 5000x2500 PNG")))
+    return false;
+  const QImage shown(largeCached);
+  if (shown.size() != QSize(3840, 1920)) {
+    error = QStringLiteral("A 5000x2500 wallpaper became %1x%2, not 3840x1920")
+                .arg(shown.width())
+                .arg(shown.height());
+    return false;
+  }
+  const auto near = [](QRgb pixel, QColor wanted) {
+    return std::abs(qRed(pixel) - wanted.red()) < 12 &&
+           std::abs(qGreen(pixel) - wanted.green()) < 12 &&
+           std::abs(qBlue(pixel) - wanted.blue()) < 12;
+  };
+  if (!near(shown.pixel(960, 960), QColor(220, 20, 20)) ||
+      !near(shown.pixel(2880, 960), QColor(20, 20, 220))) {
+    error = QStringLiteral("The transcoded wallpaper's colours are not the picture's");
+    return false;
+  }
+  const ino_t made = inode(largeCached);
+  if (wallpaper() != largeCached || inode(largeCached) != made) {
+    error = QStringLiteral("An unchanged wallpaper was transcoded again");
+    return false;
+  }
+
+  // Apple's own HEIC, 6016 px square, one in Display P3 where there is one;
+  // else one made here.
+  QString heic;
+  const QDir pictures(QStringLiteral("/System/Library/Desktop Pictures"));
+  for (const QString &name : pictures.entryList({QStringLiteral("*.heic")}, QDir::Files)) {
+    heic = pictures.filePath(name);
+    if (colorProfile(heic).contains(QStringLiteral("P3")))
+      break;
+  }
+  if (heic.isEmpty()) {
+    QImage made(4000, 3000, QImage::Format_RGB32);
+    made.fill(QColor(30, 140, 90));
+    const QByteArray bytes = encodeWithImageIO(made, CFSTR("public.heic"));
+    heic = theme.filePath(QStringLiteral("made.heic"));
+    QFile file(heic);
+    if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+      error = QStringLiteral("Could not make a HEIC wallpaper fixture");
+      return false;
+    }
+  }
+  if (!QFile::remove(background) || !QFile::link(heic, background)) {
+    error = QStringLiteral("Could not point the wallpaper at %1").arg(heic);
+    return false;
+  }
+  const QString heicCached = wallpaper();
+  if (!transcoded(heicCached,
+                  QStringLiteral("%1 (%2)").arg(QFileInfo(heic).fileName(), colorProfile(heic))))
+    return false;
+  if (heicCached == largeCached) {
+    error = QStringLiteral("A different wallpaper reused the last one's JPEG");
+    return false;
+  }
+
+  // A dynamic desktop is a property list naming pictures, not a picture.
+  QFile::remove(background);
+  QFile dynamic(background);
+  if (!dynamic.open(QIODevice::WriteOnly) ||
+      dynamic.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>"
+                    "<key>isDynamic</key><true/></dict></plist>\n") < 0) {
+    error = QStringLiteral("Could not write the dynamic desktop fixture");
+    return false;
+  }
+  dynamic.close();
+  if (const QString shownPath = wallpaper(); !shownPath.isEmpty()) {
+    error = QStringLiteral("A dynamic desktop gave a wallpaper: %1").arg(shownPath);
+    return false;
+  }
+  if (!QFile::remove(background) || !QDir().mkpath(background) || !wallpaper().isEmpty()) {
+    error = QStringLiteral("A folder of desktop pictures gave a wallpaper");
+    return false;
+  }
+
+  qunsetenv("OMACAP_THEME_ROOT");
+  if (const QString live = wallpaper(); !live.isEmpty()) {
+    const QSize size = QImageReader(live).size();
+    if (!size.isValid() || std::max(size.width(), size.height()) > 3840) {
+      error = QStringLiteral("The desktop's wallpaper is not a picture Qt reads at backdrop "
+                             "size: %1")
+                  .arg(live);
+      return false;
+    }
+  }
+  return true;
+}
 } // namespace
 
 bool runMacPlatformSmoke(QString &error) {
   return checkKeyText(error) && checkPaths(error) && checkRuntimeDirectorySafety(error) &&
-         checkStatusKeyText(error) && checkRefusals(error);
+         checkStatusKeyText(error) && checkRefusals(error) && checkClipboard(error) &&
+         checkTextRecognition(error) && checkWallpaper(error);
 }
