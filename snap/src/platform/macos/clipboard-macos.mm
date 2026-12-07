@@ -222,9 +222,7 @@ bool copyPngFileToClipboard(const QString &path, QString &error) {
     error = QStringLiteral("Screenshot snapshot is empty: %1").arg(path);
     return false;
   }
-  @autoreleasepool {
-    return writeToPasteboard(png.toNSData(), NSPasteboardTypePNG, error);
-  }
+  return copyPngToClipboard(png, error);
 }
 
 bool copyImageToClipboard(const QImage &image, QString &error) {
@@ -234,6 +232,10 @@ bool copyImageToClipboard(const QImage &image, QString &error) {
     error = QStringLiteral("Could not encode screenshot as PNG");
     return false;
   }
+  return copyPngToClipboard(png, error);
+}
+
+bool copyPngToClipboard(const QByteArray &png, QString &error) {
   @autoreleasepool {
     return writeToPasteboard(png.toNSData(), NSPasteboardTypePNG, error);
   }

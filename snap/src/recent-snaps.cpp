@@ -157,7 +157,8 @@ RecentSnapWriter::~RecentSnapWriter() = default;
 
 bool RecentSnapWriter::record(const QImage &source, const OperationLog &log,
                               const QImage &rendered, QString &error,
-                              const RecentSnap *replaced) {
+                              const RecentSnap *replaced,
+                              const std::function<bool()> &cancelled) {
   StartupTimingScope timing("record recent capture");
   if (!error_.isEmpty()) {
     error = error_;
@@ -211,7 +212,19 @@ bool RecentSnapWriter::record(const QImage &source, const OperationLog &log,
   // Only publication and pruning serialize across captures. In particular,
   // a slow full-monitor PNG encode must not hold up another shot's preview.
   QLockFile lock(dir.filePath(QStringLiteral(".record.lock")));
-  if (!lock.tryLock(5000) || !thumbFile.commit()) {
+  if (!lock.tryLock(5000)) {
+    error = QStringLiteral("Could not publish the recent capture");
+    removeRecentSnap(snap);
+    return false;
+  }
+  // Asked last, under the lock: a cancel during the encodes above still
+  // publishes nothing.
+  if (cancelled && cancelled()) {
+    error = QStringLiteral("The capture was cancelled");
+    removeRecentSnap(snap);
+    return false;
+  }
+  if (!thumbFile.commit()) {
     error = QStringLiteral("Could not publish the recent capture");
     removeRecentSnap(snap);
     return false;
@@ -258,9 +271,10 @@ bool RecentSnapWriter::record(const QImage &source, const OperationLog &log,
 }
 
 bool recordRecentSnap(const QImage &source, const OperationLog &log,
-                      const QImage &rendered, QString &error) {
+                      const QImage &rendered, QString &error,
+                      const std::function<bool()> &cancelled) {
   RecentSnapWriter writer(log.recentId);
-  return writer.record(source, log, rendered, error);
+  return writer.record(source, log, rendered, error, nullptr, cancelled);
 }
 
 void removeRecentSnap(const RecentSnap &snap) {

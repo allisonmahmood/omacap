@@ -298,9 +298,13 @@ void describeFileCapture(CaptureData &capture, QImage image,
 [[nodiscard]] bool loadClipboardImage(QImage &image, QString &error);
 [[nodiscard]] bool copyPngFileToClipboard(const QString &path, QString &error);
 [[nodiscard]] bool copyImageToClipboard(const QImage &image, QString &error);
+/** Puts already-encoded PNG bytes on the clipboard, for a caller that has
+ *  more to check between the encode and the write. */
+[[nodiscard]] bool copyPngToClipboard(const QByteArray &png, QString &error);
 /** Copies and/or saves a capture without the editor. `cancelled`, asked
- *  before each write (recents, clipboard, Screenshots), stops the rest once
- *  it says yes, for a host whose request was superseded meanwhile. */
+ *  before each write (recents, clipboard, Screenshots) and after the encode
+ *  each one needs, stops the rest once it says yes, for a host whose request
+ *  was superseded meanwhile. */
 [[nodiscard]] bool quickOutput(QImage image, QuickOutputMode mode,
                                QString &error, const QSize &logicalSize = {},
                                const std::function<bool()> &cancelled = {});
@@ -404,6 +408,8 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
  *  with the umask's permissions. */
 [[nodiscard]] QString copySnapshotToScreenshots(const QString &sourcePath,
                                                 QString &error);
+/** A private PNG path in the runtime directory that no other call in this
+ *  process returns. Keep it to overwrite one working file. */
 [[nodiscard]] QString temporarySnapshotPath();
 [[nodiscard]] QString pinnedSnapshotPath(int index);
 void prunePinnedSnapshots();

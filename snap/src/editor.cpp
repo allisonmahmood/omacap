@@ -3514,8 +3514,10 @@ void CaptureEditor::redoEdit() {
 void CaptureEditor::scheduleSnapshot() {
   if (suppressSnapshots_ || capture_.source.isNull())
     return;
+  if (ownSnapshotPath_.isEmpty())
+    ownSnapshotPath_ = temporarySnapshotPath();
   if (snapshotPath_.isEmpty())
-    snapshotPath_ = temporarySnapshotPath();
+    snapshotPath_ = ownSnapshotPath_;
   if (snapshotBusy_) {
     snapshotDirty_ = true;
     return;

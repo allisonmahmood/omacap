@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QString>
 #include <QVector>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -47,9 +48,12 @@ public:
   explicit RecentSnapWriter(QString recentId);
   ~RecentSnapWriter();
   /// Publish before removing replaced, then prune while holding the shelf lock.
+  /// `cancelled`, asked under that lock once everything is encoded, keeps a
+  /// superseded capture off the shelf.
   [[nodiscard]] bool record(const QImage &source, const OperationLog &log,
                             const QImage &rendered, QString &error,
-                            const RecentSnap *replaced = nullptr);
+                            const RecentSnap *replaced = nullptr,
+                            const std::function<bool()> &cancelled = {});
 
 private:
   QString recentId_;
@@ -61,9 +65,11 @@ private:
 
 /// Saves a working document and thumbnail on a worker. Replaces an entry with
 /// the same log.recentId and prunes beyond the limit; never consumes live files.
+/// Publishes nothing if `cancelled` says yes at the last moment it can.
 [[nodiscard]] bool recordRecentSnap(const QImage &source,
                                     const OperationLog &log,
-                                    const QImage &rendered, QString &error);
+                                    const QImage &rendered, QString &error,
+                                    const std::function<bool()> &cancelled = {});
 
 /// Worker-only. Waits for this capture's pending write, if any. A timeout is an
 /// error, not permission to replace its editable layers with flattened pixels.

@@ -266,11 +266,11 @@ bool checkKeptLooksGetTheirWallpaper(const CaptureData &capture, QString &error)
 bool checkDestruction(const CaptureData &capture, QString &error) {
   auto editor = std::make_unique<CaptureEditor>(
       capture, CaptureEditor::CaptureMode::Fullscreen);
-  if (!editor->waitForSnapshot()) {
+  if (!editor->waitForSnapshot() || editor->workingSourcePath().isEmpty()) {
     error = QStringLiteral("Could not persist destruction fixture");
     return false;
   }
-  const QString source = temporarySnapshotPath();
+  const QString source = editor->workingSourcePath();
   const QString log = operationLogPath(source);
   QSemaphore started;
   QSemaphore destroyed;
@@ -477,10 +477,13 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
   editor.resize(800, 600);
   editor.show();
   application.processEvents();
-  if (!editor.waitForSnapshot()) {
+  if (!editor.waitForSnapshot() || editor.workingSourcePath().isEmpty()) {
     error = QStringLiteral("Could not persist recent editor fixture");
     return false;
   }
+  // Output retires the editor's path, so note it while it is in use.
+  const QString source = editor.workingSourcePath();
+  const QString logPath = operationLogPath(source);
 
   QPromise<bool> pending;
   pending.start();
@@ -570,8 +573,6 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
   watchdog.stop();
   release();
   editor.waitForExport();
-  const QString source = temporarySnapshotPath();
-  const QString logPath = operationLogPath(source);
   if (editor.isVisible() || !QFile::exists(source) ||
       !QFile::exists(logPath) ||
       QDir(output).entryList({QStringLiteral("*.png")}, QDir::Files).size() !=
@@ -613,17 +614,25 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
     error = QStringLiteral("Recovery did not preserve undo and redo of final edits");
     return false;
   }
+  // The retry's own working document goes once it is shelved.
+  const QString retrySource = recovered.workingSourcePath();
   recovered.setProcessLauncherForTest([](const QString &, const QStringList &) { return true; });
   QTest::keyClick(&recovered, Qt::Key_S, Qt::ControlModifier);
   recovered.waitForExport();
   const auto recent = listRecentSnaps();
   if (recovered.isVisible() || recent.size() != 1 ||
-      recent.first().logPath.isEmpty() || QFile::exists(source) ||
-      QFile::exists(logPath) ||
+      recent.first().logPath.isEmpty() || retrySource.isEmpty() ||
+      retrySource == source || QFile::exists(retrySource) ||
+      QFile::exists(operationLogPath(retrySource)) ||
       !loadOperationLog(recent.first().logPath, log, error) ||
       log.ops.size() != operations) {
     error = QStringLiteral(
         "Retry did not publish the complete editable recent capture");
+    return false;
+  }
+  // The recovery document the retry opened was never that editor's own.
+  if (!QFile::remove(source) || !QFile::remove(logPath)) {
+    error = QStringLiteral("Retrying removed a recovery document it did not own");
     return false;
   }
   // If the source needs to be recreated after cutting, it must still hold
@@ -643,13 +652,16 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
   cutEditor.resize(800, 600);
   cutEditor.show();
   application.processEvents();
-  if (!cutEditor.waitForSnapshot() || !QFile::remove(source) ||
+  const auto removeCutSource = [&cutEditor] {
+    return QFile::remove(cutEditor.workingSourcePath());
+  };
+  if (!cutEditor.waitForSnapshot() || !removeCutSource() ||
       !cutEditor.restoreOperationLog(cutLogPath, error) ||
       !cutEditor.waitForSnapshot()) {
     error = QStringLiteral("Could not recreate a working source after cutting");
     return false;
   }
-  if (QImage(source).size() != capture.source.size()) {
+  if (QImage(cutEditor.workingSourcePath()).size() != capture.source.size()) {
     error = QStringLiteral(
         "Working snapshot baked in a cut still present in history");
     return false;
@@ -675,10 +687,12 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
     replaced.resize(800, 600);
     replaced.show();
     application.processEvents();
-    if (!replaced.waitForSnapshot()) {
+    if (!replaced.waitForSnapshot() || replaced.workingSourcePath().isEmpty()) {
       error = QStringLiteral("Could not persist the old document fixture");
       return false;
     }
+    // Adopting a document keeps the editor's own path.
+    const QString replacedSource = replaced.workingSourcePath();
     QPromise<bool> oldSave;
     oldSave.start();
     bool oldReleased = false;
@@ -694,7 +708,7 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
     QImage stitched(520, 920, QImage::Format_RGB32);
     stitched.fill(Qt::cyan);
     replaced.adoptStitchedForTest(stitched);
-    if (QImage(source).size() != capture.source.size()) {
+    if (QImage(replacedSource).size() != capture.source.size()) {
       error =
           QStringLiteral("Old document fixture was not held before adoption");
       return false;
@@ -705,7 +719,7 @@ bool runRecentPersistenceSmoke(QApplication &application, QString &error) {
     releaseOld();
     if (!immediateSave) {
       if (!replaced.waitForSnapshot() ||
-          QImage(source).convertToFormat(QImage::Format_RGB32) != stitched) {
+          QImage(replacedSource).convertToFormat(QImage::Format_RGB32) != stitched) {
         error =
             QStringLiteral("Old autosave completion hid the adopted source");
         return false;

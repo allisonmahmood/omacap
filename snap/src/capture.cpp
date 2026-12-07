@@ -12,6 +12,7 @@
 #include "output-config.hpp"
 #include "startup-timing.hpp"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <fcntl.h>
@@ -1188,14 +1190,26 @@ bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
   if (stopped())
     return false;
   QString recentError;
-  if (!recordRecentSnap(image, log, image, recentError))
+  if (!recordRecentSnap(image, log, image, recentError, cancelled)) {
+    if (stopped())
+      return false;
     qWarning().noquote() << recentError;
+  }
   if (mode == QuickOutputMode::Copy) {
-    if (stopped() || !copyImageToClipboard(image, error))
+    // Encode before the last check, so a cancel that lands mid-encode still
+    // keeps this capture off the clipboard.
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::WriteOnly) || !writePng(image, buffer)) {
+      error = QStringLiteral("Could not encode screenshot as PNG");
+      return false;
+    }
+    if (stopped() || !copyPngToClipboard(png, error))
       return false;
     sendCaptureNotification(QStringLiteral("Screenshot copied to clipboard"));
     return true;
   }
+  // This request's own staging file: a cancelled one removes only its own.
   const QString path = temporarySnapshotPath();
   if (path.isEmpty() || !saveTemporarySnapshot(image, path, error))
     return false;
@@ -1212,8 +1226,11 @@ bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
       return false;
     }
     const QString saved = moveSnapshotToScreenshots(path, error);
-    if (saved.isEmpty())
+    if (saved.isEmpty()) {
+      // No later request reuses this name, so nothing would overwrite it.
+      QFile::remove(path);
       return false;
+    }
     if (mode == QuickOutputMode::Save)
       sendCaptureNotification(QStringLiteral("Screenshot saved"), saved);
     else
@@ -1317,11 +1334,15 @@ QString copySnapshotToScreenshots(const QString &sourcePath, QString &error) {
 }
 
 QString temporarySnapshotPath() {
-  // Stable per process so repeated saves overwrite one working snapshot.
+  // The serial makes each call's path its own, so a cancelled quick output
+  // or a closing editor never removes another's file in this process. The
+  // nonce keeps a recycled PID off a dead process's leftovers.
   static const quint32 nonce = QRandomGenerator::global()->generate();
-  return runtimePath(QStringLiteral("snapshot-%1-%2.png")
+  static std::atomic<quint64> serial{0};
+  return runtimePath(QStringLiteral("snapshot-%1-%2-%3.png")
                          .arg(QCoreApplication::applicationPid())
-                         .arg(nonce, 8, 16, QChar('0')));
+                         .arg(nonce, 8, 16, QChar('0'))
+                         .arg(++serial));
 }
 
 QString temporaryExportPath() {

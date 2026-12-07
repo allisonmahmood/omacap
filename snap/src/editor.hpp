@@ -1130,7 +1130,13 @@ private:
   EditState dragStartState_;
   bool dragStartStateValid_ = false;
   bool dragChanged_ = false;
+  /// The working snapshot in use; empty before the first edit and once
+  /// output or a new document retires it.
   QString snapshotPath_;
+  /// This editor's snapshot path for its whole life, drawn on first use, so
+  /// an editor alive beside it in one process (a macOS W handoff) never
+  /// overwrites or removes its recovery files.
+  QString ownSnapshotPath_;
   std::shared_ptr<PinSnapshotFile> pinDocument_;
   QuickOutputMode quickOutputMode_ = QuickOutputMode::None;
   // E/A can temporarily replace automatic output with annotation, then
