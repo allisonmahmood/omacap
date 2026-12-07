@@ -11,14 +11,33 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QtLogging>
 
 bool launchOmacap(const QStringList &arguments) {
   return QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
 }
 
 void prepareChooserWindow() {
-  // Placeholder: editor-choosers.cpp still registers the chooser's floating
-  // rule with its own copy until that body moves here.
+  // The overlay has no xdg-shell parent for its choosers. Without a rule,
+  // Hyprland tiles the independent dialog and rearranges the user's windows.
+  // Register before mapping, on a worker.
+  QProcess process;
+  process.start(QStringLiteral("hyprctl"),
+                {QStringLiteral("eval"),
+                 QStringLiteral("hl.window_rule({ name = \"omacap-chooser\", "
+                                "match = { class = \"^omacap$\", "
+                                "title = \"^(Save screenshot as|Choose a "
+                                "backdrop (image|colour))$\" }, "
+                                "float = true, center = true, opacity = 1 })")});
+  if (!process.waitForFinished(500)) {
+    process.kill();
+    process.waitForFinished(500);
+    qWarning("Could not configure the floating chooser window");
+  } else if (process.exitStatus() != QProcess::NormalExit ||
+             process.exitCode() != 0 ||
+             process.readAllStandardOutput().contains("error")) {
+    qWarning("Could not configure the floating chooser window");
+  }
 }
 
 QString currentWallpaperPath() {

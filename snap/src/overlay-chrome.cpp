@@ -1,6 +1,7 @@
 /** @fileoverview Shared overlay chrome (see overlay-chrome.hpp). */
 #include "overlay-chrome.hpp"
 #include "chrome-theme.hpp"
+#include "platform-traits.hpp"
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -79,7 +80,8 @@ void drawHotkeyLegend(QPainter &painter, const QRect &bounds,
   constexpr qreal rowHeight = 17;
   qreal keyWidth = 0.0;
   for (const auto &entry : entries)
-    keyWidth = std::max(keyWidth, metrics.horizontalAdvance(entry.first));
+    keyWidth = std::max(keyWidth,
+                        metrics.horizontalAdvance(platformKeyText(entry.first)));
   painter.setFont(font);
   // Bottom-left, growing upward: entry 0 is the bottom-most row. No card, no
   // border, no dodging the pointer or anything else — the caller draws this
@@ -90,13 +92,15 @@ void drawHotkeyLegend(QPainter &painter, const QRect &bounds,
         bounds.height() - marginBottom - (index + 1) * rowHeight;
     painter.setPen(chromeAlpha(chromeTheme().muted, 165));
     painter.drawText(QRectF(marginLeft, y, keyWidth, rowHeight - 2),
-                     Qt::AlignLeft | Qt::AlignVCenter, entries.at(index).first);
+                     Qt::AlignLeft | Qt::AlignVCenter,
+                     platformKeyText(entries.at(index).first));
     painter.setPen(chromeAlpha(chromeTheme().foreground, 130));
     painter.drawText(
         QRectF(marginLeft + keyWidth + keyGap, y,
                bounds.width() - marginLeft - keyWidth - keyGap - 14,
                rowHeight - 2),
-        Qt::AlignLeft | Qt::AlignVCenter, entries.at(index).second);
+        Qt::AlignLeft | Qt::AlignVCenter,
+        platformKeyText(entries.at(index).second));
   }
 }
 
@@ -129,12 +133,12 @@ AnchoredLegendLayout measureAnchoredLegend(
   layout.textWidth = QVector<qreal>(columns, 0.0);
   for (int index = 0; index < entries.size(); ++index) {
     const int column = std::min(index / layout.rows, columns - 1);
-    layout.keyWidth[column] =
-        std::max(layout.keyWidth[column],
-                 metrics.horizontalAdvance(entries.at(index).first));
-    layout.textWidth[column] =
-        std::max(layout.textWidth[column],
-                 metrics.horizontalAdvance(entries.at(index).second));
+    layout.keyWidth[column] = std::max(
+        layout.keyWidth[column],
+        metrics.horizontalAdvance(platformKeyText(entries.at(index).first)));
+    layout.textWidth[column] = std::max(
+        layout.textWidth[column],
+        metrics.horizontalAdvance(platformKeyText(entries.at(index).second)));
   }
   layout.columnWidth = QVector<qreal>(columns, 0.0);
   layout.width = 2 * kLegendPaddingAnchored;
@@ -203,13 +207,13 @@ void drawAnchoredHotkeyLegend(QPainter &painter, const QRect &bounds,
     painter.setPen(chromeTheme().muted);
     painter.drawText(QRectF(cell, top, layout.keyWidth[column], 18),
                      Qt::AlignLeft | Qt::AlignVCenter,
-                     entries.at(index).first);
+                     platformKeyText(entries.at(index).first));
     painter.setPen(chromeTheme().foreground);
     painter.drawText(QRectF(cell + layout.keyWidth[column] +
                                 kLegendKeyGapAnchored,
                             top, layout.textWidth[column], 18),
                      Qt::AlignLeft | Qt::AlignVCenter,
-                     entries.at(index).second);
+                     platformKeyText(entries.at(index).second));
   }
 }
 
@@ -234,8 +238,9 @@ void drawInstantTooltip(QPainter &painter, const QRect &bounds,
                         const QRectF &anchor, const QString &text) {
   if (text.isEmpty())
     return;
+  const QString shown = platformKeyText(text);
   painter.setFont(chromeFont(12));
-  const qreal width = painter.fontMetrics().horizontalAdvance(text) + 20;
+  const qreal width = painter.fontMetrics().horizontalAdvance(shown) + 20;
   const qreal height = 28;
   qreal x = std::clamp(anchor.center().x() - width / 2.0, 8.0,
                        std::max(8.0, bounds.width() - width - 8.0));
@@ -247,5 +252,5 @@ void drawInstantTooltip(QPainter &painter, const QRect &bounds,
   painter.setBrush(chromeTheme().tooltipBackground);
   painter.drawRoundedRect(pill, 7, 7);
   painter.setPen(chromeTheme().tooltipText);
-  painter.drawText(pill, Qt::AlignCenter, text);
+  painter.drawText(pill, Qt::AlignCenter, shown);
 }

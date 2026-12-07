@@ -13,13 +13,15 @@
 #include "eyedropper.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "palette-config.hpp"
+#include "platform.hpp"
+#include "platform-traits.hpp"
 #include "recent-snaps.hpp"
 #include "scroll-capture.hpp"
 #include "startup-timing.hpp"
 #include "text-band.hpp"
 
-#include <LayerShellQt/Window>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <QApplication>
@@ -43,7 +45,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPainterPathStroker>
-#include <QProcess>
 #include <QPromise>
 #include <QRandomGenerator>
 #include <QScreen>
@@ -1183,7 +1184,7 @@ bool CaptureEditor::eventFilter(QObject *watched, QEvent *event) {
     auto *key = static_cast<QKeyEvent *>(event);
     if (key->matches(QKeySequence::SaveAs) ||
         (key->key() == Qt::Key_P && key->modifiers() == Qt::ControlModifier) ||
-        (key->key() == Qt::Key_W && key->modifiers() == Qt::MetaModifier)) {
+        (key->key() == Qt::Key_W && key->modifiers() == kPlatformWindowModifier)) {
       keyPressEvent(key);
       return true;
     }
@@ -2852,7 +2853,7 @@ QRectF CaptureEditor::toolbarButtonRect(const QString &action) const {
 }
 
 void CaptureEditor::setStatus(QString status) {
-  status_ = std::move(status);
+  status_ = platformKeyText(status);
   update();
 }
 
@@ -3612,7 +3613,7 @@ void CaptureEditor::handOffEditor(bool toWindow) {
       if (pinDocument)
         arguments << QStringLiteral("--pin-document") << pinDocument->path();
       const bool launched = launcher ? launcher(program, arguments)
-                                    : QProcess::startDetached(program, arguments);
+                                    : launchOmacap(arguments);
       if (launched) {
         if (pinDocument)
           pinDocument->preserveForEditor();
@@ -3763,8 +3764,8 @@ bool CaptureEditor::moveToCapture(CaptureData capture) {
   if (shown)
     hide();
   setScreen(target);
-  if (layer_)
-    layer_->setScreen(target);
+  if (overlay_)
+    overlay_->setScreen(target);
   setGeometry(target->geometry());
   if (shown) {
     show();
@@ -4687,7 +4688,7 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
   const Tool toolBefore = tool_;
   const QString statusBefore = status_;
   const bool dismiss = event->key() == Qt::Key_Escape ||
-      (event->key() == Qt::Key_W && event->modifiers() == Qt::MetaModifier);
+      (event->key() == Qt::Key_W && event->modifiers() == kPlatformWindowModifier);
   if (capturePending_) {
     if (dismiss)
       handleEscape();
@@ -4743,8 +4744,8 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
     handleEscape();
     return;
   }
-  if (phase_ == Phase::Select && !dragging_ && event->key() == Qt::Key_V &&
-      !event->modifiers()) {
+  if (kPlatformRecord && phase_ == Phase::Select && !dragging_ &&
+      event->key() == Qt::Key_V && !event->modifiers()) {
     setRecordMode(!recordMode_);
     return;
   }
@@ -4774,7 +4775,7 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
         event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
         event->key() == Qt::Key_Up || event->key() == Qt::Key_Down;
     if ((windowMode_ || smartMode_) && directionalKey &&
-        event->modifiers().testFlag(Qt::MetaModifier)) {
+        event->modifiers().testFlag(kPlatformWindowModifier)) {
       selectWindowInDirection(event->key());
       event->accept();
       update();
@@ -4811,7 +4812,8 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
       }
       return;
     }
-    if (event->key() == Qt::Key_S && !event->modifiers() && !recordMode_) {
+    if (kPlatformScrollCapture && event->key() == Qt::Key_S &&
+        !event->modifiers() && !recordMode_) {
       setScrollMode(!scrollMode_);
       return;
     }
@@ -5106,7 +5108,7 @@ void CaptureEditor::keyReleaseEvent(QKeyEvent *event) {
 void CaptureEditor::showEvent(QShowEvent *event) {
   QWidget::showEvent(event);
   // The pointer may be gone before the overlay maps: no enter, and no leave.
-  if (layer_)
+  if (overlay_)
     pointerAway_.start();
 }
 
@@ -5156,7 +5158,7 @@ void CaptureEditor::leaveEvent(QEvent *event) {
   // from another overlay it may be on first, so pointerAway_ goes on asking.
   if (canFollowPointer())
     askPointer();
-  if (layer_ && isVisible())
+  if (overlay_ && isVisible())
     pointerAway_.start();
 }
 
@@ -7139,7 +7141,7 @@ void CaptureEditor::startScrollCapture(const QRect &region) {
   windowMode_ = false;
   dragging_ = false;
   selection_ = {};
-  auto *panel = new ScrollCapturePanel(liveMonitor_, layer_, this);
+  auto *panel = new ScrollCapturePanel(liveMonitor_, overlay_, this);
   scrollPanel_ = panel;
   connect(panel, &ScrollCapturePanel::stitched, this,
           [this](const QImage &image) {
@@ -7310,8 +7312,8 @@ void CaptureEditor::returnToSelect() {
 }
 
 QRectF CaptureEditor::scrollPillRect() const {
-  if (phase_ != Phase::Edit || !hasLiveScreen() || dragging_ ||
-      capturePending_ || busy_)
+  if (!kPlatformScrollCapture || phase_ != Phase::Edit || !hasLiveScreen() ||
+      dragging_ || capturePending_ || busy_)
     return {};
   const QRectF image = editImageRect();
   if (image.isEmpty())
@@ -7621,14 +7623,15 @@ QVector<QPair<QString, QString>> CaptureEditor::captureHotkeyEntries() const {
         {QStringLiteral("Click"), QStringLiteral("Window / full screen")},
         {QStringLiteral("Drag"), QStringLiteral("Area")},
         {QStringLiteral("R"), QStringLiteral("Last region")},
-        {QStringLiteral("S"), QStringLiteral("Scrolling region")},
         {QStringLiteral("Esc"), QStringLiteral("Close")}};
   else
     hotkeys = {{QStringLiteral("Drag"), QStringLiteral("Area")},
                {QStringLiteral("Ctrl+A"), QStringLiteral("Fullscreen")},
                {QStringLiteral("R"), QStringLiteral("Last region")},
-               {QStringLiteral("S"), QStringLiteral("Scrolling region")},
                {QStringLiteral("Esc"), QStringLiteral("Close")}};
+  if (kPlatformScrollCapture)
+    hotkeys.insert(hotkeys.size() - 1,
+                   {QStringLiteral("S"), QStringLiteral("Scrolling region")});
   if (!scrollMode_ && !windowMode_)
     hotkeys.insert(hotkeys.size() - 1,
                    {QStringLiteral("Tab"),
@@ -7638,8 +7641,9 @@ QVector<QPair<QString, QString>> CaptureEditor::captureHotkeyEntries() const {
                   quickOutputMode_ == QuickOutputMode::None
                       ? QStringLiteral("Annotate after capture: on")
                       : QStringLiteral("Annotate after capture: off")});
-  hotkeys.insert(hotkeys.size() - 1,
-                 {QStringLiteral("V"), QStringLiteral("Record instead")});
+  if (kPlatformRecord)
+    hotkeys.insert(hotkeys.size() - 1,
+                   {QStringLiteral("V"), QStringLiteral("Record instead")});
   return hotkeys;
 }
 

@@ -4,11 +4,12 @@
 #include "backdrop-assets.hpp"
 #include "capture.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "pin.hpp"
+#include "platform.hpp"
 #include "recent-snaps.hpp"
 #include "pin-file.hpp"
 
-#include <LayerShellQt/Window>
 #include <QColorDialog>
 #include <QDialog>
 #include <QDir>
@@ -17,7 +18,6 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QObject>
-#include <QProcess>
 #include <QStandardPaths>
 #include <QPromise>
 #include <QString>
@@ -28,28 +28,6 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
-void prepareChooserWindow() {
-  // The overlay has no xdg-shell parent for its choosers. Without a rule,
-  // Hyprland tiles the independent dialog and rearranges the user's windows.
-  // Register before mapping, on a worker.
-  QProcess process;
-  process.start(QStringLiteral("hyprctl"),
-                {QStringLiteral("eval"),
-                 QStringLiteral("hl.window_rule({ name = \"omacap-chooser\", "
-                                "match = { class = \"^omacap$\", "
-                                "title = \"^(Save screenshot as|Choose a "
-                                "backdrop (image|colour))$\" }, "
-                                "float = true, center = true, opacity = 1 })")});
-  if (!process.waitForFinished(500)) {
-    process.kill();
-    process.waitForFinished(500);
-    qWarning("Could not configure the floating chooser window");
-  } else if (process.exitStatus() != QProcess::NormalExit ||
-             process.exitCode() != 0 ||
-             process.readAllStandardOutput().contains("error")) {
-    qWarning("Could not configure the floating chooser window");
-  }
-}
 /// Registers the floating rule, then opens the chooser: a chooser that maps
 /// before its rule exists tiles for a frame.
 void afterChooserRule(QObject *context, std::function<void()> open) {
@@ -109,9 +87,8 @@ void CaptureEditor::openChooser(QDialog *dialog,
         if (request != saveAsRequest_)
           return;
         if (!windowedPresentation_) {
-          if (layer_)
-            layer_->setKeyboardInteractivity(
-                LayerShellQt::Window::KeyboardInteractivityExclusive);
+          if (overlay_)
+            overlay_->setKeyboard(OverlaySurface::Keyboard::Exclusive);
           show();
         }
         raise();
@@ -123,9 +100,8 @@ void CaptureEditor::openChooser(QDialog *dialog,
     dialog->deleteLater();
   });
   if (!windowedPresentation_) {
-    if (layer_)
-      layer_->setKeyboardInteractivity(
-          LayerShellQt::Window::KeyboardInteractivityNone);
+    if (overlay_)
+      overlay_->setKeyboard(OverlaySurface::Keyboard::None);
     hide();
   }
   dialog->open();

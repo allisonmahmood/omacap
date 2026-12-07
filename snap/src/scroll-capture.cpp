@@ -2,9 +2,8 @@
 #include "scroll-capture.hpp"
 #include "chrome-theme.hpp"
 
+#include "overlay-surface.hpp"
 #include "scroll-inject.hpp"
-
-#include <LayerShellQt/Window>
 
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -185,9 +184,9 @@ struct ScrollCapturePanel::Worker {
 };
 
 ScrollCapturePanel::ScrollCapturePanel(MonitorInfo monitor,
-                                       LayerShellQt::Window *layer,
+                                       OverlaySurface *overlay,
                                        QWidget *parent)
-    : QWidget(parent), monitor_(std::move(monitor)), layer_(layer) {
+    : QWidget(parent), monitor_(std::move(monitor)), overlay_(overlay) {
   setMouseTracking(true);
   setFocusPolicy(Qt::StrongFocus);
   setAttribute(Qt::WA_TranslucentBackground);
@@ -205,9 +204,8 @@ void ScrollCapturePanel::release() {
   // Hand the surface back whole: no hole, keyboard exclusive again.
   if (QWindow *window = surfaceWindow())
     window->setMask(QRegion());
-  if (layer_)
-    layer_->setKeyboardInteractivity(
-        LayerShellQt::Window::KeyboardInteractivityExclusive);
+  if (overlay_)
+    overlay_->setKeyboard(OverlaySurface::Keyboard::Exclusive);
   hide();
 }
 
@@ -310,12 +308,11 @@ void ScrollCapturePanel::setKeyboardGrab(bool grab) {
   // overlay eligible for keyboard focus: None prevents Escape from reaching
   // it after scrolling. Pointer events restore Exclusive over the chrome;
   // entering the live region or leaving the surface releases it again.
-  if (released_ || !layer_ || keyboardGrabbed_ == grab)
+  if (released_ || !overlay_ || keyboardGrabbed_ == grab)
     return;
   keyboardGrabbed_ = grab;
-  layer_->setKeyboardInteractivity(
-      grab ? LayerShellQt::Window::KeyboardInteractivityExclusive
-           : LayerShellQt::Window::KeyboardInteractivityOnDemand);
+  overlay_->setKeyboard(grab ? OverlaySurface::Keyboard::Exclusive
+                             : OverlaySurface::Keyboard::OnDemand);
 }
 
 // ---- capture -----------------------------------------------------------------

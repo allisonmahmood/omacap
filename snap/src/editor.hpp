@@ -39,9 +39,7 @@ class InlineTextEdit;
 class ShortcutGuide;
 class ScrollCapturePanel;
 class PinSnapshotFile;
-namespace LayerShellQt {
-class Window;
-}
+class OverlaySurface;
 /// Corner radius for the dashed selection box around `annotation`, drawn
 /// `inset` px outside its bounds. A rounded rectangle or text pill inside a
 /// square box reads as a mistake, and while the radius is being set the box
@@ -368,9 +366,9 @@ public:
   /** Re-presents this edit in the other editor (window or overlay) by
    *  spawning it on the handoff document and closing this one. */
   void handOffEditor(bool toWindow);
-  /// The layer surface this editor lives on. The scroll state toggles its
-  /// keyboard interactivity and input mask while the page underneath is live.
-  void setLayerWindow(LayerShellQt::Window *layer) { layer_ = layer; }
+  /// The overlay surface this editor lives on; null in a window or a test.
+  /// The scroll state toggles its keyboard while the page underneath is live.
+  void setOverlaySurface(OverlaySurface *overlay) { overlay_ = overlay; }
   /// Whether the select phase is in scroll mode. Test accessor.
   [[nodiscard]] bool scrollModeForTest() const { return scrollMode_; }
   /// Hands a stitched image to the editor as the scroll panel would. Test hook.
@@ -896,7 +894,7 @@ private:
   /// The monitor as captured, kept apart from capture_.monitor (which a
   /// stitched result replaces) so the screen can be captured again.
   MonitorInfo liveMonitor_;
-  LayerShellQt::Window *layer_ = nullptr;
+  OverlaySurface *overlay_ = nullptr;
   ScrollCapturePanel *scrollPanel_ = nullptr;
   CaptureMode captureMode_ = CaptureMode::Region;
   /// Coordinate space used by the capture being edited.

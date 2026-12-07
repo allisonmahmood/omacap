@@ -1,6 +1,9 @@
+/** @fileoverview snapMain on Hyprland: the command line, the single-instance
+ *  lock, and the capture overlay as a layer surface or a compositor window. */
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include "capture.hpp"
+#include "capture-request.hpp"
 #include "snap-main.hpp"
 #include "chrome-theme.hpp"
 #include "cli-path.hpp"
@@ -9,14 +12,12 @@
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
 #include "overlay-dismissal.hpp"
+#include "overlay-surface.hpp"
 #include "pin.hpp"
 #include "pin-file.hpp"
 #include "recent-snaps.hpp"
 #include "recording-state.hpp"
 #include "startup-timing.hpp"
-
-#include <LayerShellQt/Window>
-
 
 #include <QFileInfo>
 #include <QImageReader>
@@ -38,7 +39,6 @@
 #include <QScreen>
 #include <QSocketNotifier>
 #include <QUrl>
-#include <QWindow>
 
 #include <csignal>
 #include <optional>
@@ -175,121 +175,18 @@ int snapMain(int argc, char **argv) {
   // the theme loader's worker thread.
   initializeChromeTheme();
 
-  QString filePath = parser.value(QStringLiteral("file"));
-  const bool clipboardInput = parser.isSet(QStringLiteral("clipboard"));
-
-  const QString editorModeArg = parser.value(QStringLiteral("editor")).trimmed().toLower();
-  if (!editorModeArg.isEmpty() &&
-      editorModeArg != QStringLiteral("window") &&
-      editorModeArg != QStringLiteral("overlay")) {
-    qCritical() << "--editor takes window or overlay";
-    return 2;
+  auto resolved = resolveCaptureRequest(parser);
+  if (!resolved) {
+    qCritical().noquote() << resolved.error().message;
+    return resolved.error().exitCode;
   }
-  const bool editorWindowMode =
-      editorModeArg == QStringLiteral("window") ||
-      (editorModeArg.isEmpty() && loadEditorWindowMode(defaultConfigPath()));
-
-  QuickOutputMode quickOutputMode = QuickOutputMode::None;
-  if (parser.isSet(QStringLiteral("copy")) && parser.isSet(QStringLiteral("save")))
-    quickOutputMode = QuickOutputMode::Both;
-  else if (parser.isSet(QStringLiteral("copy")))
-    quickOutputMode = QuickOutputMode::Copy;
-  else if (parser.isSet(QStringLiteral("save")))
-    quickOutputMode = QuickOutputMode::Save;
-
-  CaptureEditor::CaptureMode captureMode = CaptureEditor::CaptureMode::Smart;
-  int requestedModes = parser.isSet(QStringLiteral("capture-fullscreen")) +
-                       parser.isSet(QStringLiteral("capture-window")) + parser.isSet(QStringLiteral("capture-region")) +
-                       parser.isSet(QStringLiteral("scroll"));
-  if (parser.isSet(QStringLiteral("capture-fullscreen")))
-    captureMode = CaptureEditor::CaptureMode::Fullscreen;
-  else if (parser.isSet(QStringLiteral("capture-window")))
-    captureMode = CaptureEditor::CaptureMode::Window;
-  else if (parser.isSet(QStringLiteral("scroll")))
-    captureMode = CaptureEditor::CaptureMode::Scroll;
-  else if (parser.isSet(QStringLiteral("capture-region")))
-    captureMode = CaptureEditor::CaptureMode::Region;
-
-  const QStringList positional = parser.positionalArguments();
-  if (parser.isSet(QStringLiteral("pin")) || parser.isSet(QStringLiteral("preview"))) {
-    if (!filePath.isEmpty() || clipboardInput || requestedModes > 0 ||
-        !positional.isEmpty() || quickOutputMode != QuickOutputMode::None ||
-        (parser.isSet(QStringLiteral("pin")) && parser.isSet(QStringLiteral("preview")))) {
-      qCritical()
-          << "Pinned mode cannot be combined with capture or edit targets";
-      return 2;
-    }
-    const bool preview = parser.isSet(QStringLiteral("preview"));
-    const QString target = parser.value(preview ? QStringLiteral("preview") : QStringLiteral("pin"));
-    QString pinPath = QUrl(target).toLocalFile();
-    if (pinPath.isEmpty())
-      pinPath = target;
-    return runPinnedCapture(pinPath, preview ? PinLifetime::Timed : PinLifetime::Persistent);
-  }
-  if (positional.size() > 1) {
-    qCritical() << "Only one capture target may be specified";
-    return 2;
-  }
-  // Pins and previews hide themselves during a recording; nothing else of
-  // the screenshot side may appear in one.
-  if (recordingInProgress()) {
-    qCritical() << "OmaCap is recording; stop the recording first";
-    return 1;
-  }
-  if (!positional.isEmpty()) {
-    const QString localTarget = resolveLocalImagePath(positional.first());
-    if (filePath.isEmpty() && !localTarget.isEmpty()) {
-      filePath = localTarget;
-    } else {
-      ++requestedModes;
-      const QString mode = positional.first();
-      if (mode == QStringLiteral("fullscreen"))
-        captureMode = CaptureEditor::CaptureMode::Fullscreen;
-      else if (mode == QStringLiteral("windows") ||
-               mode == QStringLiteral("window"))
-        captureMode = CaptureEditor::CaptureMode::Window;
-      else if (mode == QStringLiteral("smart"))
-        captureMode = CaptureEditor::CaptureMode::Smart;
-      else if (mode == QStringLiteral("region"))
-        captureMode = CaptureEditor::CaptureMode::Region;
-      else if (mode == QStringLiteral("scroll"))
-        captureMode = CaptureEditor::CaptureMode::Scroll;
-      else {
-        qCritical().noquote()
-            << QStringLiteral("Unknown capture target: %1").arg(mode);
-        return 2;
-      }
-    }
-  }
-  if (filePath.isEmpty() && requestedModes > 1) {
-    qCritical() << "Capture mode options are mutually exclusive";
-    return 2;
-  }
-  if (!filePath.isEmpty() && requestedModes > 0) {
-    qCritical() << "An image file cannot be combined with a capture mode";
-    return 2;
-  }
-  if (clipboardInput && (!filePath.isEmpty() || requestedModes > 0)) {
-    qCritical() << "Clipboard input cannot be combined with another target";
-    return 2;
-  }
-  const bool editingImage = clipboardInput || !filePath.isEmpty();
-  // Record mode picks an area for the video process; it captures nothing.
-  const bool recordPicker = parser.isSet(QStringLiteral("record-picker"));
-  if (recordPicker && (editingImage || requestedModes > 0 ||
-                       quickOutputMode != QuickOutputMode::None)) {
-    qCritical() << "--record-picker cannot be combined with a capture, an "
-                   "image or quick output";
-    return 2;
-  }
-  if (editingImage && quickOutputMode != QuickOutputMode::None) {
-    qCritical()
-        << "Quick output options cannot be combined with an image input";
-    return 2;
-  }
-  if (!editingImage && quickOutputMode == QuickOutputMode::None &&
-      !parser.isSet(QStringLiteral("editor")))
-    quickOutputMode = QuickOutputMode::CopyAndPreview;
+  const CaptureRequest &request = *resolved;
+  if (request.pin)
+    return runPinnedCapture(request.pin->path, request.pin->lifetime);
+  const QString &filePath = request.filePath;
+  const QuickOutputMode quickOutputMode = request.quickOutputMode;
+  const bool editingImage = request.editingImage();
+  CaptureEditor::CaptureMode captureMode = request.captureMode;
   startupTimingMark("options resolved");
   if (!loadCaptureFonts())
     return 1;
@@ -327,8 +224,8 @@ int snapMain(int argc, char **argv) {
   OperationLog restoredLog;
   QString error;
   std::shared_ptr<PinSnapshotFile> pinDocument;
-  if (parser.isSet(QStringLiteral("pin-document"))) {
-    const QString path = parser.value(QStringLiteral("pin-document"));
+  if (request.pinDocument) {
+    const QString &path = *request.pinDocument;
     if (!editingImage || !PinSnapshotFile::isOwnedPath(path)) {
       qCritical("Invalid pinned document");
       return 1;
@@ -342,7 +239,7 @@ int snapMain(int argc, char **argv) {
   if (editingImage) {
     QImage image;
     QString inputName;
-    if (clipboardInput) {
+    if (request.clipboardInput) {
       if (!loadClipboardImage(image, error)) {
         const QString message =
             QStringLiteral("Could not load clipboard image: %1").arg(error);
@@ -371,10 +268,10 @@ int snapMain(int argc, char **argv) {
       }
       // Ownership of private handoff files ends once both source and log
       // are in memory. Ordinary user files are excluded by the helper.
-      removeEditorHandoff(localFile, parser.value(QStringLiteral("handoff-token")));
+      removeEditorHandoff(localFile, request.handoffToken);
     }
     describeFileCapture(capture, image, restoredLog);
-    capture.monitor.name = parser.value(QStringLiteral("handoff-monitor"));
+    capture.monitor.name = request.handoffMonitor;
     captureMode = CaptureEditor::CaptureMode::File;
     qInfo().noquote() << QStringLiteral("Opened %1 for annotation (%2x%3)")
                              .arg(inputName)
@@ -440,8 +337,12 @@ int snapMain(int argc, char **argv) {
   }
 
   const QSize editingPreview = capture.previewSize;
+  // Outlives the editor: a scroll panel still up when it closes hands the
+  // keyboard back to the surface as it goes.
+  std::unique_ptr<OverlaySurface> overlay;
   CaptureEditor editor(std::move(capture), captureMode, quickOutputMode,
-                       restoredLog, nullptr, editorWindowMode && !editingImage);
+                       restoredLog, nullptr,
+                       request.editorWindowMode && !editingImage);
   // A recording that starts while the editor is open (from the video side)
   // must not show any of it: the editor, a chooser, a message box over that.
   // They come back when it ends. The marker may have appeared since the
@@ -449,7 +350,7 @@ int snapMain(int argc, char **argv) {
   RecordingWatcher recording;
   const RecordingConcealment concealment(recording);
   editor.setPinDocument(std::move(pinDocument));
-  if (recordPicker)
+  if (request.recordPicker)
     editor.setRecordMode(true);
   startupTimingMark("CaptureEditor constructed");
   editor.setScreen(targetScreen);
@@ -560,27 +461,12 @@ int snapMain(int argc, char **argv) {
     return result;
   }
   editor.setGeometry(targetScreen->geometry());
-  editor.winId();
-  QWindow *window = editor.windowHandle();
-  LayerShellQt::Window *layerWindow = LayerShellQt::Window::get(window);
-  if (!window || !layerWindow) {
+  overlay = OverlaySurface::attach(editor, targetScreen);
+  if (!overlay) {
     qCritical() << "Could not create capture overlay layer";
     return 1;
   }
-  layerWindow->setScope(QStringLiteral("omacap"));
-  layerWindow->setScreen(targetScreen);
-  layerWindow->setLayer(LayerShellQt::Window::LayerOverlay);
-  LayerShellQt::Window::Anchors anchors;
-  anchors.setFlag(LayerShellQt::Window::AnchorTop);
-  anchors.setFlag(LayerShellQt::Window::AnchorBottom);
-  anchors.setFlag(LayerShellQt::Window::AnchorLeft);
-  anchors.setFlag(LayerShellQt::Window::AnchorRight);
-  layerWindow->setAnchors(anchors);
-  layerWindow->setExclusiveZone(-1);
-  layerWindow->setKeyboardInteractivity(
-      LayerShellQt::Window::KeyboardInteractivityExclusive);
-  layerWindow->setActivateOnShow(true);
-  editor.setLayerWindow(layerWindow);
+  editor.setOverlaySurface(overlay.get());
   OverlayDismissal overlayDismissal(editor);
   startupTimingMark("layer surface configured");
   editor.show();

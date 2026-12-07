@@ -36,11 +36,8 @@
 #include <utility>
 #include <optional>
 
+class OverlaySurface;
 class QWindow;
-
-namespace LayerShellQt {
-class Window;
-}
 
 /// The overlay's input region whenever a page is exposed: the whole surface
 /// minus the chosen region, with the chrome added back so a button that
@@ -84,10 +81,10 @@ class Window;
 class ScrollCapturePanel final : public QWidget {
   Q_OBJECT
 public:
-  /// `layer` is the surface the editor lives on; the panel toggles its
-  /// keyboard interactivity and input mask while it is up and restores both
-  /// on destruction. Null (headless tests) leaves both alone.
-  ScrollCapturePanel(MonitorInfo monitor, LayerShellQt::Window *layer,
+  /// `overlay` is the surface the editor lives on; the panel toggles its
+  /// keyboard while it is up and restores it on destruction. Null (headless
+  /// tests) leaves it alone.
+  ScrollCapturePanel(MonitorInfo monitor, OverlaySurface *overlay,
                      QWidget *parent);
   ~ScrollCapturePanel() override;
   /// Take over with `region` (logical surface pixels, clamped to the
@@ -199,7 +196,7 @@ private:
   void postStalled();
 
   MonitorInfo monitor_;
-  LayerShellQt::Window *layer_ = nullptr;
+  OverlaySurface *overlay_ = nullptr;
   Phase phase_ = Phase::Selected;
   QRect region_; // logical widget pixels, normalized
   Mode mode_ = Mode::Manual;

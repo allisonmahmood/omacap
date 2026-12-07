@@ -34,6 +34,7 @@ endforeach()
 set(OMASNAP_PLATFORM_SOURCES
   src/platform/hyprland/capture-hyprland.cpp
   src/platform/hyprland/instance-lock.cpp
+  src/platform/hyprland/main.cpp
   src/platform/hyprland/overlay-dismissal.cpp
   src/platform/hyprland/overlay-surface-hyprland.cpp
   src/platform/hyprland/pin-host-hyprland.cpp
@@ -116,7 +117,6 @@ set(OMASNAP_SHARED
   src/editor-look.cpp
   src/editor-record.cpp
   src/editor.hpp
-  src/main.cpp
   src/snap-main.hpp
   src/pin.cpp
   src/pin.hpp

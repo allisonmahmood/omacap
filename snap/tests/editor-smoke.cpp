@@ -1,4 +1,3 @@
-#include <LayerShellQt/Window>
 #include <QCommandLineParser>
 #include <QPromise>
 /** @fileoverview Exercises capture editor behavior without a live compositor.
@@ -9,6 +8,7 @@
 #include "scroll-focus-smoke.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "cli-path.hpp"
 #include "clipboard-smoke.hpp"
 #include "png-smoke.hpp"
@@ -5791,8 +5791,8 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
     CaptureEditor unvisited(capture, CaptureEditor::CaptureMode::Region);
     unvisited.setSuppressSnapshots(true);
     unvisited.resize(400, 300);
-    unvisited.winId();
-    unvisited.setLayerWindow(LayerShellQt::Window::get(unvisited.windowHandle()));
+    const auto overlay = OverlaySurface::attach(unvisited, unvisited.screen());
+    unvisited.setOverlaySurface(overlay.get());
     QFile::remove(askedPath);
     unvisited.show();
     for (waited.restart(); !followed() && waited.elapsed() < 10000;)
