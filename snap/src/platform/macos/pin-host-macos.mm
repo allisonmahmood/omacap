@@ -108,7 +108,7 @@ Qt::MouseButtons pressedButtons() {
   QWidget *pin = _pin.data();
   NSView *view = _view;
   QWindow *window = pin ? pin->windowHandle() : nullptr;
-  if (!window || !view.window || !pin->isVisible())
+  if (!window || !view.window || !pin->isVisible() || NSIsEmptyRect(view.bounds))
     return;
   if (type == QEvent::Leave) {
     QEvent leave(QEvent::Leave);
@@ -120,10 +120,11 @@ Qt::MouseButtons pressedButtons() {
                              ? [event.window convertPointToScreen:event.locationInWindow]
                              : event.locationInWindow;
   const NSPoint at = [view convertPoint:[view.window convertPointFromScreen:screen] fromView:nil];
-  const QPointF local(at.x, view.isFlipped ? at.y : NSHeight(view.bounds) - at.y);
-  // Qt's own flip: global y runs down from the top of Qt's primary screen.
-  const QPointF global(screen.x,
-                       QGuiApplication::primaryScreen()->geometry().height() - screen.y);
+  // The view is in AppKit points and the window in Qt's, which differ by
+  // QT_SCALE_FACTOR; Qt maps the global point itself, as for its own input.
+  const qreal scale = window->width() / NSWidth(view.bounds);
+  const QPointF local(at.x * scale, (view.isFlipped ? at.y : NSHeight(view.bounds) - at.y) * scale);
+  const QPointF global = window->mapToGlobal(local);
   if (type == QEvent::Enter) {
     QEnterEvent enter(local, local, global);
     QCoreApplication::sendEvent(window, &enter);
@@ -163,9 +164,10 @@ bool pointerOn(const QWidget &pin) {
 /// OmaCap activates and leaves it when OmaCap resigns, around the hover
 /// OmaCapPinHover delivers while OmaCap is inactive. An enter while the pin
 /// is under the mouse is a duplicate, and so is a leave while it is not. A
-/// leave while OmaCap is inactive and the pointer still rests on the pin
-/// comes from a resign, not the pointer: it would hide the controls under
-/// the pointer, so it is dropped too.
+/// leave while the pointer still rests on the pin comes from a resign, not
+/// the pointer: it would hide the controls under the pointer, so it is
+/// dropped too. That holds whether or not OmaCap is active again by the
+/// time Qt delivers it.
 class HoverGate final : public QObject {
 public:
   /// Owned by `window`, which the pin owns.
@@ -178,7 +180,7 @@ protected:
     case QEvent::Enter:
       return pin_.underMouse();
     case QEvent::Leave:
-      return !pin_.underMouse() || (!NSApp.isActive && pointerOn(pin_));
+      return !pin_.underMouse() || pointerOn(pin_);
     default:
       return false;
     }
