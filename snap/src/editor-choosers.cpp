@@ -16,7 +16,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QGuiApplication>
 #include <QObject>
 #include <QStandardPaths>
 #include <QPromise>
@@ -28,13 +27,9 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
-/// Registers the floating rule, then opens the chooser: a chooser that maps
-/// before its rule exists tiles for a frame.
+/// Lets the platform prepare, then opens the chooser: on Hyprland, a chooser
+/// that maps before its floating rule exists tiles for a frame.
 void afterChooserRule(QObject *context, std::function<void()> open) {
-  if (QGuiApplication::platformName() != QStringLiteral("wayland")) {
-    open();
-    return;
-  }
   auto *watcher = new QFutureWatcher<void>(context);
   QObject::connect(watcher, &QFutureWatcher<void>::finished, context,
                    [watcher, open = std::move(open)] {
@@ -124,10 +119,8 @@ void CaptureEditor::saveAs() {
     if (request == saveAsRequest_)
       showSaveAsDialog(suggested);
   });
-  const bool wayland = QGuiApplication::platformName() == QStringLiteral("wayland");
-  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_, wayland] {
-    if (wayland)
-      prepareChooserWindow();
+  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_] {
+    prepareChooserWindow();
     const QString suggested = suggestedScreenshotPath(appSlug);
     return directory.isEmpty()
                ? suggested

@@ -6,5 +6,5 @@
 
 /// Starts OmaCap with `arguments`: a new process on Linux, the running app on macOS. Any thread.
 [[nodiscard]] bool launchOmacap(const QStringList &arguments);
-/// Before a chooser maps over the overlay. Worker only.
+/// Before every chooser maps; a platform that needs nothing returns at once. Worker only.
 void prepareChooserWindow();

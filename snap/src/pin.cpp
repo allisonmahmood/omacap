@@ -706,6 +706,8 @@ public:
   }
 
   [[nodiscard]] bool hasPinLock() const { return snapshotFile_.isLocked(); }
+  /// Closed, or closing: startup must not show it again.
+  [[nodiscard]] bool isClosing() const { return closing_; }
 
 protected:
   void showEvent(QShowEvent *event) override {
@@ -1261,7 +1263,7 @@ protected:
       event->accept();
       return;
     }
-    if (event->key() == Qt::Key_Meta) {
+    if (event->key() == kPlatformWindowKey) {
       watchCompositorDrag(event->modifiers() | kPlatformWindowModifier);
       event->accept();
       return;
@@ -1318,7 +1320,7 @@ protected:
   }
 
   void keyReleaseEvent(QKeyEvent *event) override {
-    if (event->key() == Qt::Key_Meta && !event->isAutoRepeat() &&
+    if (event->key() == kPlatformWindowKey && !event->isAutoRepeat() &&
         compositorDrag_ && dragWatchTimer_.isActive() && dragButtonDown_ != true)
       finishDrag();
     QWidget::keyReleaseEvent(event);
@@ -1562,7 +1564,8 @@ private:
 
 } // namespace
 
-QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime) {
+QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime,
+                           std::function<void(QWidget &pin)> onPrepareFailed) {
   QImage image;
   {
     StartupTimingScope timing("load pin display image");
@@ -1651,17 +1654,26 @@ QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime) {
     settle->start();
   });
   // The desktop's rules come first, so the pin maps already configured.
+  // A pin closed meanwhile stays closed: no retry, no failure, no show.
   auto *rules = new QFutureWatcher<bool>(window);
   QObject::connect(rules, &QFutureWatcher<bool>::finished, window,
-                   [window, rules, monitor, attempts = 0]() mutable {
+                   [window, rules, monitor, onPrepareFailed = std::move(onPrepareFailed),
+                    attempts = 0]() mutable {
+    if (window->isClosing()) {
+      rules->deleteLater();
+      return;
+    }
     if (!rules->result()) {
       if (++attempts < 3) {
-        QTimer::singleShot(50, window, [rules] {
-          rules->setFuture(QtConcurrent::run(&pinPool(), pinhost::prepare));
+        QTimer::singleShot(50, window, [window, rules] {
+          if (!window->isClosing())
+            rules->setFuture(QtConcurrent::run(&pinPool(), pinhost::prepare));
         });
       } else {
         qWarning("omacap: could not configure floating pin window");
-        QApplication::exit(1);
+        rules->deleteLater();
+        if (onPrepareFailed)
+          onPrepareFailed(*window);
       }
       return;
     }
@@ -1676,7 +1688,10 @@ QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime) {
 }
 
 int runPinnedCapture(const QString &path, PinLifetime lifetime) {
-  const std::unique_ptr<QWidget> pin(openPinnedCapture(path, lifetime));
+  // The pin is this process's only window, so a desktop that refuses its
+  // rules ends the process.
+  const std::unique_ptr<QWidget> pin(
+      openPinnedCapture(path, lifetime, [](QWidget &) { QApplication::exit(1); }));
   if (!pin)
     return 1;
   return QApplication::exec();

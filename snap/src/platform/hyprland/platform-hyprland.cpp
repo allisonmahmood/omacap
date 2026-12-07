@@ -6,18 +6,39 @@
 #include "backdrop-assets.hpp"
 #include "chrome-theme.hpp"
 
-#include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QtLogging>
 
+#include <filesystem>
+#include <system_error>
+
+namespace {
+// What applicationFilePath() reads, resolved at load: Qt empties that once
+// the application object tears down, and a pin's worker may still launch the
+// editor then. Resolving early also predates an upgrade replacing the file.
+const QString kExecutablePath = [] {
+  std::error_code error;
+  const std::filesystem::path executable =
+      std::filesystem::read_symlink("/proc/self/exe", error);
+  return error ? QString() : QFile::decodeName(executable.c_str());
+}();
+} // namespace
+
 bool launchOmacap(const QStringList &arguments) {
-  return QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
+  return !kExecutablePath.isEmpty() &&
+         QProcess::startDetached(kExecutablePath, arguments);
 }
 
 void prepareChooserWindow() {
+  // Window rules are Hyprland's; other Qt platforms, such as the offscreen
+  // one tests use, map choosers without them.
+  if (QGuiApplication::platformName() != QStringLiteral("wayland"))
+    return;
   // The overlay has no xdg-shell parent for its choosers. Without a rule,
   // Hyprland tiles the independent dialog and rearranges the user's windows.
   // Register before mapping, on a worker.

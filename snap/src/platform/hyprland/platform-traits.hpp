@@ -12,6 +12,8 @@ inline constexpr bool kPlatformRecord = true;
 inline constexpr bool kPlatformScrollCapture = true;
 /// The modifier of the desktop's window chords, such as Super+W to close.
 inline constexpr Qt::KeyboardModifier kPlatformWindowModifier = Qt::MetaModifier;
+/// The key behind kPlatformWindowModifier; holding it arms a compositor drag.
+inline constexpr Qt::Key kPlatformWindowKey = Qt::Key_Meta;
 /// Key names as this platform writes them in hints and tooltips.
 inline QString platformKeyText(const QString &text) { return text; }
 /// Where OmaCap keeps state between runs (`omacap/` under it).

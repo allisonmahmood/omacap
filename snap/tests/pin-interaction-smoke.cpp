@@ -466,10 +466,108 @@ bool runPinRecordingSmoke(QString &error) {
   }
   return true;
 }
+
+// A pin shows only once the desktop's rules are in place. One closed while it
+// waits stays closed, and a refusal reaches the caller rather than exit().
+bool runPinStartupSmoke(QString &error) {
+  QTemporaryDir runtime;
+  if (!runtime.isValid()) {
+    error = QStringLiteral("Could not create the pin startup fixture");
+    return false;
+  }
+  const QByteArray previousPath = qgetenv("PATH");
+  const QByteArray previousRuntime = qgetenv("XDG_RUNTIME_DIR");
+  const auto restore = qScopeGuard([&] {
+    pinPool().waitForDone();
+    QThreadPool::globalInstance()->waitForDone();
+    for (const auto &variable : {qMakePair("PATH", previousPath),
+                                 qMakePair("XDG_RUNTIME_DIR", previousRuntime)}) {
+      if (variable.second.isNull())
+        qunsetenv(variable.first);
+      else
+        qputenv(variable.first, variable.second);
+    }
+  });
+  qputenv("PATH", runtime.path().toUtf8());
+  qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+  const QString requests = runtime.filePath(QStringLiteral("rule-requests"));
+  // Each rule registration appends a line to rule-requests; `accept` decides
+  // its answer. Placement sees one monitor and no clients.
+  const auto desktop = [&](bool accept) {
+    const QByteArray script =
+        QByteArray("#!/bin/sh\ncase \"$1 $2\" in\n"
+                   "  eval*) echo >> \"${0%/*}/rule-requests\"; ") +
+        (accept ? "echo ok;;\n" : "exit 1;;\n") +
+        "  '-j monitors') echo '[{\"x\":0,\"y\":0,\"width\":1200,\"height\":900,"
+        "\"scale\":1,\"focused\":true,\"reserved\":[0,0,0,0]}]';;\n"
+        "  '-j clients') echo '[]';;\n"
+        "  *) exit 1;;\nesac\n";
+    pinPool().waitForDone(); // no earlier pin still runs the old script
+    QFile::remove(requests);
+    QFile command(runtime.filePath(QStringLiteral("hyprctl")));
+    return command.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           command.write(script) == script.size() &&
+           command.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner);
+  };
+  const auto requestCount = [&] {
+    QFile file(requests);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+  };
+  QImage image(200, 113, QImage::Format_RGB32);
+  image.fill(Qt::darkGray);
+  const QString path = runtime.filePath(QStringLiteral("capture.png"));
+  if (!image.save(path)) {
+    error = QStringLiteral("Could not save the pin startup fixture");
+    return false;
+  }
+
+  const struct {
+    const char *name;
+    bool accept;
+    bool closeFirst;
+    int requests;
+    bool shown;
+    bool failed;
+  } starts[] = {{"A pin the desktop accepted", true, false, 1, true, false},
+                {"A pin the desktop refused", false, false, 3, false, true},
+                {"A pin closed before its rules registered", true, true, 1, false, false},
+                {"A pin closed before its rules were refused", false, true, 1, false, false}};
+  for (const auto &start : starts) {
+    if (!desktop(start.accept)) {
+      error = QStringLiteral("Could not isolate the pin startup commands");
+      return false;
+    }
+    QWidget *failedPin = nullptr;
+    const std::unique_ptr<QWidget> pin(openPinnedCapture(
+        path, PinLifetime::Timed, [&](QWidget &refused) { failedPin = &refused; }));
+    if (!pin) {
+      error = QStringLiteral("Could not open the pin startup fixture");
+      return false;
+    }
+    if (start.closeFirst)
+      pin->close();
+    // Long enough for every retry; an expected outcome ends the wait early.
+    static_cast<void>(QTest::qWaitFor([&] { return failedPin || pin->isVisible(); }, 600));
+    pinPool().waitForDone();
+    const bool shown = pin->isVisible();
+    if (shown != start.shown || failedPin != (start.failed ? pin.get() : nullptr) ||
+        requestCount() != start.requests) {
+      error = QStringLiteral("%1: shown=%2 failed=%3 rule requests=%4")
+                  .arg(QString::fromLatin1(start.name),
+                       shown ? QStringLiteral("yes") : QStringLiteral("no"),
+                       failedPin ? QStringLiteral("yes") : QStringLiteral("no"))
+                  .arg(requestCount());
+      return false;
+    }
+  }
+  return true;
+}
 } // namespace
 
 bool runPinInteractionSmoke(QString &error) {
-  if (!runPinRevealSmoke(error) || !runPinRecordingSmoke(error))
+  if (!runPinRevealSmoke(error) || !runPinRecordingSmoke(error) ||
+      !runPinStartupSmoke(error))
     return false;
   QTemporaryDir runtime;
   if (!runtime.isValid()) {
