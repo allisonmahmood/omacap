@@ -30,17 +30,32 @@ QString platformStateRoot() {
 
 QString platformConfigRoot() { return platformStateRoot(); }
 
+QString runtimeDirUnder(const QString &caches) {
+  if (caches.isEmpty())
+    return {};
+  // Ours from the app's own directory down: ensurePrivateDirectory() refuses
+  // a link only as the last component, and one at `omacap` would put the
+  // agent socket wherever it points.
+  const QString app = QDir(caches).filePath(QStringLiteral("omacap"));
+  const QString run = QDir(app).filePath(QStringLiteral("run"));
+  return ensurePrivateDirectory(app) && ensurePrivateDirectory(run) ? QDir::cleanPath(run)
+                                                                    : QString();
+}
+
 QString omacapRuntimeDir() {
   // OMACAP_RUNTIME_DIR isolates test runs from a running OmaCap. macOS has
   // no XDG_RUNTIME_DIR; Caches is per user and never backed up.
   const QString override = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
-  const QString caches = userDirectory(NSCachesDirectory);
-  const QString dir = !override.isEmpty() ? override
-                      : caches.isEmpty()  ? QString()
-                                          : caches + QStringLiteral("/omacap/run");
+  if (override.isEmpty())
+    return runtimeDirUnder(userDirectory(NSCachesDirectory));
+  // Relative, it would name a different directory in every working
+  // directory: the agent lock and socket of one OmaCap would not be where
+  // another looks.
+  if (!QDir::isAbsolutePath(override))
+    return {};
   // Empty, so callers fail closed, when the directory is a symlink, someone
   // else's, or cannot be made 0700.
-  return ensurePrivateDirectory(dir) ? QDir::cleanPath(dir) : QString();
+  return ensurePrivateDirectory(override) ? QDir::cleanPath(override) : QString();
 }
 
 std::optional<QJsonObject> askVideoOwner(const QJsonObject &, int) {

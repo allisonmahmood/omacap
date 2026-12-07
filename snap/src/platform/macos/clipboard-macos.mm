@@ -3,8 +3,10 @@
  *  thread, and these run on workers that editor teardown can wait on, so
  *  nothing here may wait for the main thread. $OMACAP_PASTEBOARD names a
  *  private pasteboard to use instead, so checks never touch the user's
- *  clipboard; naming the general one there is refused. */
+ *  clipboard; naming the general one there is refused. Also
+ *  platform-traits.hpp's loadImageFile(), which shares the ImageIO decoder. */
 #include "capture.hpp"
+#include "platform-traits.hpp"
 #include "png.hpp"
 
 #include <QBuffer>
@@ -45,15 +47,21 @@ bool writeToPasteboard(NSData *data, NSPasteboardType type, QString &error) {
   return true;
 }
 
+/// Decoded bytes a picture may take when Qt keeps no limit of its own:
+/// OmaCap.app turns Qt's off for the tall images it opens from files, which
+/// must not let a pasted header ask for gigabytes. Qt's own default.
+constexpr qint64 kFallbackDecodeBudget = qint64(256) << 20;
+
 /// Whether a `width` x `height` picture may be decoded: a size QImage holds,
-/// within the budget Qt keeps for its own readers (allocationLimit(), off
-/// when 0).
+/// within the budget Qt keeps for its own readers (allocationLimit()), or
+/// kFallbackDecodeBudget while that is off.
 bool withinDecodeBudget(qint64 width, qint64 height) {
   if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4 ||
       height > std::numeric_limits<int>::max())
     return false;
-  const qint64 budget = qint64(QImageReader::allocationLimit()) << 20;
-  return budget == 0 || width * height * 4 <= budget;
+  const int limit = QImageReader::allocationLimit();
+  const qint64 budget = limit > 0 ? qint64(limit) << 20 : kFallbackDecodeBudget;
+  return width * height * 4 <= budget;
 }
 
 /// Decodes what Qt cannot (TIFF, HEIC and the rest ImageIO reads), in sRGB,
@@ -100,14 +108,45 @@ QImage decodeWithImageIO(NSData *data) {
   return image;
 }
 
+/// What Qt reads from `bytes`, unless its header asks for more than the
+/// decode budget: Qt's readers keep only a limit that is on.
+QImage decodeWithQt(const QByteArray &bytes) {
+  QBuffer buffer;
+  buffer.setData(bytes);
+  if (!buffer.open(QIODevice::ReadOnly))
+    return {};
+  QImageReader reader(&buffer);
+  if (const QSize size = reader.size();
+      size.isValid() && !withinDecodeBudget(size.width(), size.height()))
+    return {};
+  return reader.read();
+}
+
 /// Qt first, so a PNG keeps the logical size OmaCap wrote into it.
 QImage decode(NSData *data) {
   if (data.length == 0)
     return {};
-  const QImage image = QImage::fromData(QByteArray::fromNSData(data));
+  const QImage image = decodeWithQt(QByteArray::fromNSData(data));
   return image.isNull() ? decodeWithImageIO(data) : image;
 }
 } // namespace
+
+QImage loadImageFile(const QString &path, QString &error) {
+  error.clear();
+  // Qt as the app has it set up, so a tall image beyond the fallback budget
+  // still opens; then ImageIO for what the bundle's Qt cannot read (HEIC,
+  // TIFF, WebP).
+  QImage image(path);
+  if (image.isNull()) {
+    @autoreleasepool {
+      if (NSData *data = [NSData dataWithContentsOfFile:path.toNSString()]; data.length > 0)
+        image = decodeWithImageIO(data);
+    }
+  }
+  if (image.isNull())
+    error = QStringLiteral("Could not load image: %1").arg(path);
+  return image;
+}
 
 bool loadClipboardImage(QImage &image, QString &error) {
   image = {};

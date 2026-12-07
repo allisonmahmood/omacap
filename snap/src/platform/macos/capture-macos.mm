@@ -1,8 +1,10 @@
 /** @fileoverview macOS behind capture.hpp's monitor, pointer and pixel
- *  probes, and prewarmScreenCapture() (screen-permission.hpp), which warms
- *  the ScreenCaptureKit content kept here.
+ *  probes, platform.hpp's platformScreenForMonitor(), and
+ *  prewarmScreenCapture() (screen-permission.hpp), which warms the
+ *  ScreenCaptureKit content kept here.
  *
- *  A display is its CGDirectDisplayID. Geometry is CoreGraphics' global
+ *  A display is its CGDirectDisplayID, which MonitorInfo::displayId carries:
+ *  twin monitors share a name, never an ID. Geometry is CoreGraphics' global
  *  top-left points, the space Qt's screen geometry and the pointer share,
  *  negative origins included. Pixels come from SCScreenshotManager alone:
  *  the CGWindowList and CGDisplay image calls are gone at our macOS 15 floor.
@@ -10,6 +12,7 @@
  *  GUI thread alone (rememberScreenNames()), and a capture waits on nothing
  *  but its own ScreenCaptureKit requests. */
 #include "capture.hpp"
+#include "platform.hpp"
 #include "screen-permission.hpp"
 #include "startup-timing.hpp"
 
@@ -68,19 +71,23 @@ ScreenNames &screenNames() {
   return *names;
 }
 
+/// The display `screen` shows; none under the offscreen platform, whose
+/// screens are no display. GUI thread.
+std::optional<CGDirectDisplayID> displayOf(QScreen *screen) {
+  const auto *cocoa = screen->nativeInterface<QNativeInterface::QCocoaScreen>();
+  NSNumber *display = cocoa ? cocoa->nativeScreen().deviceDescription[@"NSScreenNumber"] : nil;
+  return display ? std::optional(CGDirectDisplayID(display.unsignedIntValue)) : std::nullopt;
+}
+
 /// Refreshes screenNames() from Qt. Does nothing off the GUI thread, so every
 /// entry point calls it.
 void rememberScreenNames() {
   if (!QThread::isMainThread())
     return;
   QHash<CGDirectDisplayID, QString> byDisplay;
-  for (QScreen *screen : QGuiApplication::screens()) {
-    // Absent under the offscreen platform: its screens are no display.
-    const auto *cocoa = screen->nativeInterface<QNativeInterface::QCocoaScreen>();
-    NSNumber *display = cocoa ? cocoa->nativeScreen().deviceDescription[@"NSScreenNumber"] : nil;
-    if (display)
-      byDisplay.insert(display.unsignedIntValue, screen->name());
-  }
+  for (QScreen *screen : QGuiApplication::screens())
+    if (const auto display = displayOf(screen))
+      byDisplay.insert(*display, screen->name());
   ScreenNames &names = screenNames();
   const std::scoped_lock lock(names.mutex);
   names.byDisplay = std::move(byDisplay);
@@ -147,21 +154,24 @@ bool describeDisplay(CGDirectDisplayID display, MonitorInfo &monitor, QString &e
   monitor = {.name = displayName(display),
              .geometry = geometry,
              .pixelSize = pixels,
-             .scale = static_cast<qreal>(pixels.width()) / geometry.width()};
+             .scale = static_cast<qreal>(pixels.width()) / geometry.width(),
+             .displayId = display};
   return true;
 }
 
 /// The display `monitor` describes, while it still looks as it did to the
-/// probe that made `monitor`: the same name, which the editor knows screens
-/// by, at the same geometry with the same pixels. Nullopt once it moved,
-/// changed mode, swapped places or left: pixels sized and windows placed by
-/// `monitor` would come out stretched or off.
+/// probe that made `monitor`: the same display (by name for a monitor no
+/// probe made), at the same geometry with the same pixels. Nullopt once it
+/// moved, changed mode, swapped places with its twin or left: pixels sized
+/// and windows placed by `monitor` would come out stretched or off.
 std::optional<CGDirectDisplayID> displayFor(const MonitorInfo &monitor) {
   for (const CGDirectDisplayID display : activeDisplays()) {
     MonitorInfo now;
     QString ignored;
-    if (describeDisplay(display, now, ignored) && now.name == monitor.name &&
-        now.geometry == monitor.geometry && now.pixelSize == monitor.pixelSize)
+    const bool same = monitor.displayId != 0 ? display == monitor.displayId
+                                             : displayName(display) == monitor.name;
+    if (same && describeDisplay(display, now, ignored) && now.geometry == monitor.geometry &&
+        now.pixelSize == monitor.pixelSize)
       return display;
   }
   return std::nullopt;
@@ -185,13 +195,17 @@ NSArray<NSDictionary *> *onScreenWindows() {
       kCGNullWindowID));
 }
 
-/// Whether one of OmaCap's own windows shows on `monitor`, where a capture
-/// of it would catch it.
-bool omacapShowsOn(NSArray<NSDictionary *> *windows, const MonitorInfo &monitor) {
+/// Whether one of OmaCap's own windows (a pin, an overlay, a toast) shows
+/// on `monitor`, where a capture of it would catch it. Its menu bar item is
+/// none: the menu bar is no window's content, and the item shows on every
+/// display with one.
+bool hasOwnWindowOnDisplay(NSArray<NSDictionary *> *windows, const MonitorInfo &monitor) {
   const pid_t omacap = getpid();
+  const int statusLayer = CGWindowLevelForKey(kCGStatusWindowLevelKey);
   for (NSDictionary *window in windows) {
     CGRect frame;
     if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == omacap &&
+        [window[(__bridge id)kCGWindowLayer] intValue] != statusLayer &&
         [window[(__bridge id)kCGWindowAlpha] doubleValue] > 0 &&
         CGRectMakeWithDictionaryRepresentation(
             (__bridge CFDictionaryRef)window[(__bridge id)kCGWindowBounds], &frame) &&
@@ -512,10 +526,11 @@ Attempt captureOnce(const MonitorInfo &monitor, CaptureData &capture, bool inclu
                 .arg(monitor.name);
     return Attempt::Failed;
   }
-  // Listed after the content, so a window shown during the fetch counts.
+  // Listed after the content and just before the screenshot starts, so a
+  // window shown during the fetch counts.
   NSArray<NSDictionary *> *windows = onScreenWindows();
   SCRunningApplication *omacap = findOmacap(content);
-  if (!omacap && omacapShowsOn(windows, monitor)) {
+  if (!omacap && hasOwnWindowOnDisplay(windows, monitor)) {
     error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not list OmaCap, so "
                            "its own windows would show; try capturing again.");
     return Attempt::Failed;
@@ -611,10 +626,34 @@ bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
   }
 }
 
+QScreen *platformScreenForMonitor(const MonitorInfo &monitor) {
+  const QList<QScreen *> screens = QGuiApplication::screens();
+  if (monitor.displayId != 0) {
+    bool identified = false;
+    for (QScreen *screen : screens) {
+      const auto display = displayOf(screen);
+      identified = identified || display.has_value();
+      if (display == monitor.displayId)
+        return screen;
+    }
+    // That display has gone: a screen of the same name may be its twin.
+    if (identified)
+      return nullptr;
+  }
+  // A monitor no probe made (an image's), or screens that are no display.
+  const auto named = std::ranges::find(screens, monitor.name, &QScreen::name);
+  if (named != screens.end())
+    return *named;
+  const auto placed = std::ranges::find(screens, monitor.geometry, &QScreen::geometry);
+  return placed != screens.end() ? *placed : nullptr;
+}
+
 void prewarmScreenCapture() {
+  // Before the permission, so a probe on a worker names displays as Qt does
+  // from the start, whatever it may capture.
+  rememberScreenNames();
   if (!hasScreenCapturePermission())
     return;
-  rememberScreenNames();
   // GUI thread only, so registering once needs no lock. Content is kept, and
   // so worth warming, only while display changes are watched.
   ContentCache &cache = contentCache();

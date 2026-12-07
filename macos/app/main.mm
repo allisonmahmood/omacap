@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
   // Chrome text uses the pinned fonts, never the system's.
   QApplication::setFont(chromeDefaultFont());
   // A stitched or otherwise tall image exceeds Qt's 256 MB decode limit.
+  // The clipboard keeps a ceiling of its own (clipboard-macos.mm).
   QImageReader::setAllocationLimit(0);
 
   QCommandLineParser parser;

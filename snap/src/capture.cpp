@@ -1484,10 +1484,12 @@ QString launchPinnedCapture(
     cleanup();
     return {};
   }
-  const QString program = QCoreApplication::applicationFilePath();
   const QStringList arguments{lifetime == PinLifetime::Timed
                                   ? QStringLiteral("--preview") : QStringLiteral("--pin"), path};
-  if (!(launcher ? launcher(program, arguments) : launchOmacap(arguments))) {
+  // Only an injected launcher needs the program: launchOmacap() finds its
+  // own, so a worker using it never touches QCoreApplication.
+  if (!(launcher ? launcher(QCoreApplication::applicationFilePath(), arguments)
+                 : launchOmacap(arguments))) {
     cleanup();
     error = copy ? QStringLiteral("Screenshot copied, but could not start pinned capture")
                  : QStringLiteral("Could not start pinned capture");

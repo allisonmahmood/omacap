@@ -369,6 +369,14 @@ public:
   /// The overlay surface this editor lives on; null in a window or a test.
   /// The scroll state toggles its keyboard while the page underneath is live.
   void setOverlaySurface(OverlaySurface *overlay) { overlay_ = overlay; }
+  /// Closes as Escape finally does, for a host replacing the editor: an
+  /// edited capture goes to the recents shelf, or back to its pin, first,
+  /// and an open Save As is cancelled. An export, handoff, pin or dismissal
+  /// already under way closes it when done; a failed one leaves it open.
+  void dismiss();
+  /// Whether nothing the destructor waits for still runs, so a host that
+  /// outlives editors can delete a closed one without its GUI thread waiting.
+  [[nodiscard]] bool workersIdle() const;
   /// Whether the select phase is in scroll mode. Test accessor.
   [[nodiscard]] bool scrollModeForTest() const { return scrollMode_; }
   /// Hands a stitched image to the editor as the scroll panel would. Test hook.

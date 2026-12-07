@@ -12,5 +12,6 @@ void requestScreenCapturePermission();
 void openScreenCaptureSettings();
 /// Warms the capture path so the first capture after it is not the slow one:
 /// the app calls it at startup and when the displays change. Returns at
-/// once; does nothing without the permission. GUI thread.
+/// once. Without the permission it only learns Qt's names for the displays,
+/// which probes on workers use. GUI thread.
 void prewarmScreenCapture();

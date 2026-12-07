@@ -829,12 +829,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
   setMouseTracking(true);
   shortcutGuide_ = new ShortcutGuide(this);
 
-  for (QScreen *screen : QGuiApplication::screens()) {
-    if (screen->name() == capture_.monitor.name) {
-      setGeometry(screen->geometry());
-      break;
-    }
-  }
+  if (QScreen *screen = platformScreenForMonitor(capture_.monitor))
+    setGeometry(screen->geometry());
   if (geometry().isEmpty())
     setGeometry(QGuiApplication::primaryScreen()->geometry());
   cursor_ = mapFromGlobal(QCursor::pos());
@@ -1031,7 +1027,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
     if (!canFollowPointer())
       return;
     // Hyprland places that point on this monitor: it and Qt disagree.
-    if (job.capture.monitor.name == capture_.monitor.name) {
+    if (job.capture.monitor.name == capture_.monitor.name &&
+        job.capture.monitor.displayId == capture_.monitor.displayId) {
       unfollowable_.append(followScreen_);
       followPointer();
       return;
@@ -3746,7 +3743,7 @@ void CaptureEditor::followPointer() {
     return;
   const QPoint at = pointerOnLayout();
   const QScreen *target = QGuiApplication::screenAt(at);
-  if (!target || target->name() == capture_.monitor.name ||
+  if (!target || target == platformScreenForMonitor(capture_.monitor) ||
       unfollowable_.contains(target->name()))
     return;
   following_ = true;
@@ -3761,11 +3758,7 @@ void CaptureEditor::followPointer() {
 }
 
 bool CaptureEditor::moveToCapture(CaptureData capture) {
-  QScreen *target = nullptr;
-  for (QScreen *screen : QGuiApplication::screens()) {
-    if (screen->name() == capture.monitor.name)
-      target = screen;
-  }
+  QScreen *target = platformScreenForMonitor(capture.monitor);
   if (!target)
     return false;
   const QPointF offset = QPointF(capture_.monitor.geometry.topLeft() -
@@ -3924,6 +3917,30 @@ void CaptureEditor::cancelEditInteraction() {
   setFocus(Qt::OtherFocusReason);
   updatePointerCursor();
   update();
+}
+
+void CaptureEditor::dismiss() {
+  // An export, a handoff, a pin or a dismissal under way closes it itself.
+  if (saveAsActive_)
+    cancelSaveAs();
+  if (phase_ == Phase::Export || busy_)
+    return;
+  if (phase_ != Phase::Edit) {
+    close();
+    return;
+  }
+  endNudgeRun();
+  acceptText(true);
+  cancelEditInteraction();
+  dismissEditor();
+}
+
+bool CaptureEditor::workersIdle() const {
+  return !finishWatcher_.isRunning() && !followWatcher_.isRunning() &&
+         !pointerWatcher_.isRunning() && !pinWatcher_.isRunning() &&
+         dismissFuture_.isFinished() && recordHandoffFuture_.isFinished() &&
+         lookSaves_.isFinished() && saveAsFuture_.isFinished() &&
+         !snapshotWatcher_.isRunning();
 }
 
 void CaptureEditor::dismissEditor(bool remember) {
@@ -7257,6 +7274,7 @@ void CaptureEditor::adoptImage(QImage image, OperationLog log, CaptureMode kind,
   const MonitorInfo live = liveMonitor_;
   describeFileCapture(capture_, std::move(image), log);
   capture_.monitor.name = live.name;
+  capture_.monitor.displayId = live.displayId;
   liveMonitor_ = live;
   pristineSource_ = capture_.source;
   pristineLogicalSize_ = capture_.previewSize;

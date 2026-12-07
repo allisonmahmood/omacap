@@ -59,3 +59,14 @@ inline QString platformKeyText(const QString &text) {
 /// root, since QStandardPaths' config location on macOS is
 /// ~/Library/Preferences, which belongs to the system's plists.
 [[nodiscard]] QString platformConfigRoot();
+/// `caches`/omacap/run, the runtime directory omacapRuntimeDir() uses
+/// without $OMACAP_RUNTIME_DIR, with it and `caches`/omacap each made or
+/// kept a private 0700 directory of this user's, never a link. Empty when
+/// either is not.
+[[nodiscard]] QString runtimeDirUnder(const QString &caches);
+
+class QImage;
+/// The picture in the file at `path`: what Qt reads, else what ImageIO
+/// reads (HEIC, TIFF, WebP) within the clipboard's decode budget. Null, with
+/// `error` set, when neither reads it. Any thread.
+[[nodiscard]] QImage loadImageFile(const QString &path, QString &error);

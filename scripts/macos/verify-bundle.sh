@@ -226,11 +226,12 @@ if [[ ! -s $png || $(od -An -tx1 -N8 "$png" | tr -d ' \n') != 89504e470d0a1a0a ]
 fi
 # "dyld[PID]: <UUID> PATH", or "<no uuid>" for a Mach-O built without one.
 sed -nE 's/^dyld\[[0-9]+\]: <[^>]*> //p' "$tmp/stderr" | sort -u > "$tmp/loaded"
-outside=$(awk -v app="$app/" '
-  index($0, app) != 1 && $0 !~ /^\/(System|usr\/lib)\// { print "loaded from outside:", $0 }' "$tmp/loaded")
-if [[ -n $outside ]]; then
-  problems+=$outside$'\n'
-fi
+# Judged as check 1 judges load paths: normalized, and /System/Volumes is outside.
+while IFS= read -r path; do
+  if ! inside "$(normalize "$path")"; then
+    problems+="loaded from outside: $path"$'\n'
+  fi
+done < "$tmp/loaded"
 if ! grep -qxF "$app/Contents/PlugIns/platforms/libqoffscreen.dylib" "$tmp/loaded"; then
   problems+="dyld never listed the bundled offscreen plugin"$'\n'
 fi

@@ -21,10 +21,11 @@ struct AppLaunch {
 };
 
 /// Delivers `launch.request` to the resident OmaCap, starting it through
-/// LaunchServices when none runs, or becomes it: the menu bar item, the
-/// global hotkey and the agent socket, until the user quits. Returns the
-/// exit code: the request's (2 for usage, 1 for failure) when it was
-/// forwarded, the app's otherwise.
+/// LaunchServices when none runs, or, when `launch.resident`, becomes it:
+/// the menu bar item, the global hotkey and the agent socket, until the user
+/// quits. A command line LaunchServices cannot start one for exits 1 rather
+/// than becoming it. Returns the exit code: the request's (2 for usage, 1
+/// for failure) once the app knows what became of it, the app's otherwise.
 [[nodiscard]] int runApp(const AppLaunch &launch);
 
 /// Renders a styled, annotated synthetic screenshot to the PNG at `path`

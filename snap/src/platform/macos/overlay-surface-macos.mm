@@ -20,6 +20,7 @@
 #include <QWindow>
 
 #include <functional>
+#include <ranges>
 #include <utility>
 
 #import <AppKit/AppKit.h>
@@ -81,11 +82,17 @@ private:
 } // namespace
 
 struct OverlaySurface::State {
+  /// Every attached surface still alive, oldest first. GUI thread.
+  static QList<const State *> &all() {
+    static QList<const State *> states;
+    return states;
+  }
+
   QPointer<QWidget> widget;
   QPointer<QScreen> screen;
   Keyboard keyboard = Keyboard::Exclusive;
-  /// The app in front when the overlay opened, which gets the keyboard back
-  /// when it goes.
+  /// The app in front when the first of a run of overlays opened, which gets
+  /// the keyboard back when the last of them goes.
   NSRunningApplication *previous = nil;
   /// Declared last, so it goes first: its callbacks reach into this state.
   std::unique_ptr<ShowWatcher> watcher;
@@ -142,6 +149,13 @@ struct OverlaySurface::State {
       [window orderFrontRegardless];
       return;
     case Keyboard::None:
+      // A chooser of OmaCap's takes the keyboard next. Ordered out and back
+      // in, the overlay stops being key now, while OmaCap stays the active
+      // app: Qt makes the chooser key but never activates the app for it.
+      if (window.isKeyWindow) {
+        [window orderOut:nil];
+        [window orderFrontRegardless];
+      }
       return;
     }
   }
@@ -155,8 +169,8 @@ struct OverlaySurface::State {
     // or another overlay keeps it.
     if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular)
       return;
-    for (const QPointer<QWidget> &overlay : std::as_const(liveOverlays()))
-      if (overlay && overlay->isVisible())
+    for (const State *other : std::as_const(all()))
+      if (other != this && other->widget && other->widget->isVisible())
         return;
     [NSApp yieldActivationToApplication:previous];
     [previous activateWithOptions:0];
@@ -171,6 +185,7 @@ OverlaySurface::~OverlaySurface() {
   liveOverlays().removeIf([widget](const QPointer<QWidget> &overlay) {
     return overlay.isNull() || overlay == widget;
   });
+  State::all().removeOne(state_.get());
   state_->handBack();
 }
 
@@ -189,8 +204,17 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
   state.widget = &widget;
   if (onCocoa()) {
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (front && ![front isEqual:NSRunningApplication.currentApplication])
+    if (front && ![front isEqual:NSRunningApplication.currentApplication]) {
       state.previous = front;
+    } else {
+      // OmaCap is in front because an overlay this one replaces took the
+      // keyboard: the app that overlay took it from gets it back from this.
+      for (const State *other : std::as_const(State::all()) | std::views::reverse)
+        if (other->previous) {
+          state.previous = other->previous;
+          break;
+        }
+    }
   }
   const auto refresh = [&state] {
     state.restyle();
@@ -208,6 +232,7 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
                    [&state] { state.restyle(); });
   surface->setScreen(screen ? screen : widget.screen());
   liveOverlays().append(&widget);
+  State::all().append(&state);
   return surface;
 }
 

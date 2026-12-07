@@ -33,6 +33,9 @@ struct MonitorInfo {
   /// Hyprland's output transform, 0–7.
   int transform = 0;
   int workspaceId = 0;
+  /// macOS's CGDirectDisplayID, which tells twin monitors apart where their
+  /// names do not; 0 on Linux and for an image's monitor.
+  quint32 displayId = 0;
 };
 
 struct WindowTarget {

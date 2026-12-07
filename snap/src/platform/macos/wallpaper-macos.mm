@@ -9,12 +9,12 @@
  *
  *  AppKit answers which picture a screen shows only on the main thread. Call
  *  this there or from Qt's thread pool: a worker asks the main thread and
- *  waits for at most a second, and not at all once the application is
- *  closing down (which waits for the pool), so neither a busy main thread nor
- *  teardown can hang it. When the main thread does not answer in time, the
- *  worker takes its last reading, made on every call there and whenever
- *  spaces, screens or the desktop picture change. Files and ImageIO stay on
- *  the caller's thread. */
+ *  waits for at most a second, and not at all once the application is about
+ *  to quit (teardown waits for the pool and for editors' workers), so neither
+ *  a busy main thread nor teardown can hang it. When the main thread does not
+ *  answer in time, the worker takes its last reading, made on every call
+ *  there and whenever spaces, screens or the desktop picture change. Files
+ *  and ImageIO stay on the caller's thread. */
 #include "backdrop-assets.hpp"
 
 #include "capture.hpp"
@@ -56,6 +56,10 @@ struct Desktops {
   std::map<CGDirectDisplayID, QString> pictures;
   /// Counts reads, so a worker knows when the one it asked for is done.
   quint64 reads = 0;
+  /// Whether the application is about to quit or has gone: nothing posted to
+  /// the main thread would run, so no worker asks it. Set on the main thread
+  /// under the lock, so a worker posting finishes before the application goes.
+  bool closed = true;
 };
 
 /// Never destroyed: a worker may still hold it while statics go.
@@ -110,21 +114,41 @@ void readDesktops() {
   observeDesktops();
 }
 
+/// Marks the application open (`open`) or going, and wakes any worker
+/// waiting on the main thread. Main thread.
+void setApplicationOpen(bool open) {
+  Desktops &state = desktops();
+  {
+    const std::lock_guard lock(state.mutex);
+    state.closed = !open;
+  }
+  state.read.notify_all();
+}
+
+/// Runs on the main thread as each application object is made. It closes at
+/// aboutToQuit, when exec() is done and editors drain their workers, or in
+/// the application's post routines, which run first in its destructor, for
+/// one that never ran exec().
+void watchApplication() {
+  setApplicationOpen(true);
+  QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+                   [] { setApplicationOpen(false); });
+  qAddPostRoutine([] { setApplicationOpen(false); });
+}
+Q_COREAPP_STARTUP_FUNCTION(watchApplication)
+
 /// Has the main thread read the desktops now, waiting at most a second and
-/// only while the application lives; see the file comment.
+/// only while the application is open; see the file comment.
 void askMainThread() {
-  QCoreApplication *application = QCoreApplication::instance();
-  if (!application || QCoreApplication::closingDown())
-    return;
   Desktops &state = desktops();
   std::unique_lock lock(state.mutex);
+  if (state.closed)
+    return;
   const quint64 asked = state.reads;
-  QMetaObject::invokeMethod(application, &readDesktops, Qt::QueuedConnection);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-  // In short waits, so closing down is noticed within one.
-  while (state.reads == asked && !QCoreApplication::closingDown() &&
-         std::chrono::steady_clock::now() < deadline)
-    state.read.wait_for(lock, std::chrono::milliseconds(20));
+  // Open, so the application lives until this lock is released.
+  QMetaObject::invokeMethod(QCoreApplication::instance(), &readDesktops, Qt::QueuedConnection);
+  state.read.wait_for(lock, std::chrono::seconds(1),
+                      [&state, asked] { return state.reads != asked || state.closed; });
 }
 
 /// The display under the pointer, else the main one. CoreGraphics answers on

@@ -4,6 +4,7 @@
 #include "platform-traits.hpp"
 
 #include "backdrop-assets.hpp"
+#include "capture.hpp"
 #include "chrome-theme.hpp"
 
 #include <QDir>
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QtLogging>
 
@@ -32,6 +34,14 @@ const QString kExecutablePath = [] {
 bool launchOmacap(const QStringList &arguments) {
   return !kExecutablePath.isEmpty() &&
          QProcess::startDetached(kExecutablePath, arguments);
+}
+
+QScreen *platformScreenForMonitor(const MonitorInfo &monitor) {
+  // Hyprland names each output once; Qt's screens carry its names.
+  for (QScreen *screen : QGuiApplication::screens())
+    if (screen->name() == monitor.name)
+      return screen;
+  return nullptr;
 }
 
 bool platformNeedsChooserPreparation() {

@@ -2,7 +2,9 @@
  *  (LSUIElement): a command line, the global hotkey, the menu bar item,
  *  Finder's open requests and shared code's launchOmacap() all become
  *  CaptureRequests that one router runs in this process, one capture or
- *  editor session at a time. */
+ *  editor session at a time. Captures and image decoding run on workers, and
+ *  a closed editor is deleted once its workers are done, so the GUI thread,
+ *  which the menu bar and the hotkey need, never waits on them. */
 #include "app-host.hpp"
 
 #include "capture.hpp"
@@ -16,6 +18,8 @@
 #include "overlay-surface.hpp"
 #include "pin-file.hpp"
 #include "pin.hpp"
+#include "platform-traits.hpp"
+#include "platform.hpp"
 #include "screen-permission.hpp"
 #include "theme-bridge.hpp"
 #include "video-ipc.h"
@@ -27,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QFuture>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -40,6 +45,7 @@
 #include <QSettings>
 #include <QTextStream>
 #include <QThread>
+#include <QTimer>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtEnvironmentVariables>
@@ -48,12 +54,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cerrno>
 #include <csignal>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -68,6 +74,14 @@ namespace {
 /// What became of a request: under way, or why not and the exit code a
 /// command line that sent it exits with.
 using Outcome = std::expected<void, CaptureRequestError>;
+/// Hears what became of a request once that is known; empty for a request
+/// no one waits on.
+using Completion = std::function<void(const Outcome &)>;
+
+void complete(const Completion &done, const Outcome &outcome) {
+  if (done)
+    done(outcome);
+}
 
 /// Logs and shows why a request failed. The app has no terminal to print to,
 /// so the user hears of it whichever way the request came.
@@ -97,10 +111,10 @@ void setInDock(bool inDock) {
     [NSApp setActivationPolicy:policy];
 }
 
-QScreen *screenNamed(const QString &name) {
-  const QList<QScreen *> screens = QGuiApplication::screens();
-  const auto named = std::ranges::find(screens, name, &QScreen::name);
-  return named != screens.end() ? *named : QGuiApplication::primaryScreen();
+/// The screen showing `monitor`, else the primary one.
+QScreen *screenFor(const MonitorInfo &monitor) {
+  QScreen *screen = platformScreenForMonitor(monitor);
+  return screen ? screen : QGuiApplication::primaryScreen();
 }
 
 /// Resolves `arguments` (without the program) as OmaCap's command line.
@@ -113,11 +127,12 @@ std::expected<CaptureRequest, CaptureRequestError> requestFor(const QStringList 
   return resolveCaptureRequest(parser);
 }
 
-// The agent socket: one JSON object per line each way. A command line sends
-// {"version", "request"?}, the request already resolved against its own
-// working directory; without a request it only asks whether OmaCap runs. The
-// app answers {"exitCode", "error"?} once the request is under way: the
-// picker up, the editor open, a quick capture written.
+// The agent socket: one JSON object per line each way, a line at most
+// kMaxMessageBytes. A command line sends {"version", "request"?}, the request
+// already resolved against its own working directory; without a request it
+// only asks whether OmaCap runs. The app answers {"exitCode", "error"?} once
+// it knows what became of the request: the picker up, the editor open, a
+// quick capture written, or why not.
 
 /// `path` made absolute against this process's working directory, which the
 /// resident app does not share. File URLs stay as they are.
@@ -145,39 +160,98 @@ QJsonObject encodeRequest(const CaptureRequest &request) {
   return json;
 }
 
-/// `value` as an `Enum` from its first value to `last`; none for anything else.
-template <typename Enum>
-std::optional<Enum> enumValue(const QJsonValue &value, Enum last) {
-  const int raw = value.toInt(-1);
-  if (raw < 0 || raw > std::to_underlying(last))
-    return std::nullopt;
-  return static_cast<Enum>(raw);
+// A field of a request as encodeRequest() writes it; false, leaving `out`,
+// for a value of any other type.
+bool readField(const QJsonValue &value, QString &out) {
+  if (!value.isString())
+    return false;
+  out = value.toString();
+  return true;
 }
 
-std::optional<CaptureRequest> decodeRequest(const QJsonObject &json) {
-  const auto quickOutput = enumValue(json[u"quickOutput"_s], QuickOutputMode::CopyAndPreview);
-  const auto captureMode = enumValue(json[u"captureMode"_s], CaptureEditor::CaptureMode::File);
-  if (!quickOutput || !captureMode)
-    return std::nullopt;
+bool readField(const QJsonValue &value, bool &out) {
+  if (!value.isBool())
+    return false;
+  out = value.toBool();
+  return true;
+}
+
+/// An enum, sent as its number, from its first value to `last`.
+template <typename Enum>
+  requires std::is_enum_v<Enum>
+bool readField(const QJsonValue &value, Enum &out, Enum last) {
+  const qint64 raw = value.toInteger(-1);
+  if (raw < 0 || raw > std::to_underlying(last))
+    return false;
+  out = static_cast<Enum>(raw);
+  return true;
+}
+
+/// The first of `json`'s keys not in `known`; empty when it has none.
+QString unknownKey(const QJsonObject &json, const QStringList &known) {
+  const QStringList keys = json.keys();
+  const auto unknown =
+      std::ranges::find_if(keys, [&known](const QString &key) { return !known.contains(key); });
+  return unknown != keys.end() ? *unknown : QString();
+}
+
+/// The request a command line of this version sent. A field missing,
+/// mistyped or unknown is refused, never defaulted, and so is what macOS
+/// cannot do, as resolveCaptureRequest() refuses it on a command line.
+std::expected<CaptureRequest, QString> decodeRequest(const QJsonObject &json) {
+  const auto unreadable = [](const QString &field) {
+    return std::unexpected(u"OmaCap could not read the request's %1"_s.arg(field));
+  };
+  if (const QString unknown =
+          unknownKey(json, {u"filePath"_s, u"clipboard"_s, u"editorWindow"_s, u"quickOutput"_s,
+                            u"captureMode"_s, u"recordPicker"_s, u"handoffToken"_s,
+                            u"handoffMonitor"_s, u"pin"_s, u"pinDocument"_s});
+      !unknown.isEmpty())
+    return unreadable(unknown);
   CaptureRequest request;
-  request.filePath = json[u"filePath"_s].toString();
-  request.clipboardInput = json[u"clipboard"_s].toBool();
-  request.editorWindowMode = json[u"editorWindow"_s].toBool();
-  request.quickOutputMode = *quickOutput;
-  request.captureMode = *captureMode;
-  request.recordPicker = json[u"recordPicker"_s].toBool();
-  request.handoffToken = json[u"handoffToken"_s].toString();
-  request.handoffMonitor = json[u"handoffMonitor"_s].toString();
+  QString bad;
+  const auto field = [&bad](const QJsonObject &from, const QString &key, auto &out,
+                            auto... last) {
+    if (bad.isEmpty() && !readField(from[key], out, last...))
+      bad = key;
+  };
+  field(json, u"filePath"_s, request.filePath);
+  field(json, u"clipboard"_s, request.clipboardInput);
+  field(json, u"editorWindow"_s, request.editorWindowMode);
+  field(json, u"quickOutput"_s, request.quickOutputMode, QuickOutputMode::CopyAndPreview);
+  // File, the last mode, is the editor's own for an image: never asked for.
+  field(json, u"captureMode"_s, request.captureMode, CaptureEditor::CaptureMode::Fullscreen);
+  field(json, u"recordPicker"_s, request.recordPicker);
+  field(json, u"handoffToken"_s, request.handoffToken);
+  field(json, u"handoffMonitor"_s, request.handoffMonitor);
   if (json.contains(u"pin"_s)) {
     const QJsonObject pin = json[u"pin"_s].toObject();
-    const auto lifetime = enumValue(pin[u"lifetime"_s], PinLifetime::Persistent);
-    if (!lifetime)
-      return std::nullopt;
-    request.pin = CaptureRequest::Pin{pin[u"path"_s].toString(), *lifetime};
+    CaptureRequest::Pin decoded{{}, PinLifetime::Timed};
+    if (!json[u"pin"_s].isObject() || !unknownKey(pin, {u"path"_s, u"lifetime"_s}).isEmpty())
+      bad = u"pin"_s;
+    field(pin, u"path"_s, decoded.path);
+    field(pin, u"lifetime"_s, decoded.lifetime, PinLifetime::Persistent);
+    request.pin = decoded;
   }
-  if (json.contains(u"pinDocument"_s))
-    request.pinDocument = json[u"pinDocument"_s].toString();
+  if (json.contains(u"pinDocument"_s)) {
+    QString document;
+    field(json, u"pinDocument"_s, document);
+    request.pinDocument = document;
+  }
+  if (!bad.isEmpty())
+    return unreadable(bad);
+  if (!kPlatformRecord && request.recordPicker)
+    return std::unexpected(u"Recording is not available on this platform"_s);
+  if (!kPlatformScrollCapture && request.captureMode == CaptureEditor::CaptureMode::Scroll)
+    return std::unexpected(u"Scroll capture is not available on this platform"_s);
   return request;
+}
+
+QJsonObject replyJson(int exitCode, const QString &error = {}) {
+  QJsonObject json{{u"exitCode"_s, exitCode}};
+  if (!error.isEmpty())
+    json.insert(u"error"_s, error);
+  return json;
 }
 
 constexpr int kConnectMs = 1000;
@@ -186,8 +260,16 @@ constexpr int kConnectMs = 1000;
 constexpr int kAnswerMs = 30000;
 /// How long a command line waits for an OmaCap that is starting to listen.
 constexpr int kStartMs = 15000;
-/// Longer than any request; a client sending more is dropped.
+/// Longer than any request; a longer line is refused unread.
 constexpr qint64 kMaxMessageBytes = 64 * 1024;
+/// How long becoming the resident app waits out another OmaCap clearing
+/// the same stale agent lock.
+constexpr int kLockMs = 500;
+/// How long an image waits for the session it replaces to go, short of
+/// kAnswerMs so the command line hears why.
+constexpr int kReplaceMs = 20000;
+/// How often closed editors are checked for workers still running.
+constexpr int kReapMs = 100;
 
 /// Hands `request` to the resident OmaCap listening at `socketPath`, or only
 /// asks whether one listens when there is none. Its exit code; none when
@@ -266,22 +348,16 @@ bool launchResidentApp() {
   return launched->load();
 }
 
-/// Takes the lock only the resident app holds, clearing one left by an
-/// OmaCap that has exited. NoError once held; LockFailedError while a live
-/// OmaCap holds it.
+/// Takes the lock only the resident app holds. NoError once held;
+/// LockFailedError while a live OmaCap holds it. QLockFile itself clears a
+/// lock whose OmaCap has exited, behind its .rmlock and only once it can take
+/// the holder's flock, so of OmaCaps starting together after a crash exactly
+/// one takes it, and none unlinks a lock another has just taken.
 QLockFile::LockError takeAgentLock(QLockFile &lock) {
-  // Never stale by age: the resident app runs for days.
+  // Never stale by age: the resident app runs for days. A holder that is no
+  // longer running still makes it stale.
   lock.setStaleLockTime(0);
-  if (lock.tryLock(0))
-    return QLockFile::NoError;
-  qint64 pid = 0;
-  if (lock.error() == QLockFile::LockFailedError && lock.getLockInfo(&pid, nullptr, nullptr) &&
-      pid > 0 && ::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
-    lock.removeStaleLockFile();
-    if (lock.tryLock(0))
-      return QLockFile::NoError;
-  }
-  return lock.error();
+  return lock.tryLock(kLockMs) ? QLockFile::NoError : lock.error();
 }
 
 // The capture hotkey, in the user's config. Absent means the default; empty
@@ -424,7 +500,8 @@ public:
 
   /// Registers `hotkey` instead of the current one, or nothing for an empty
   /// one. False, keeping the current one, when Carbon cannot have it: a
-  /// chord it has no key for, or one another app holds.
+  /// chord it has no key for, or one another app holds. Exclusive, so a
+  /// chord another app has is refused rather than shared with it.
   bool set(const QKeySequence &hotkey) {
     if (hotkey == current_)
       return true;
@@ -435,7 +512,8 @@ public:
       // Registered beside the current one first, so a refusal leaves it.
       if (!carbon || !handler_ ||
           RegisterEventHotKey(carbon->code, carbon->modifiers, EventHotKeyID{kSignature, id},
-                              GetApplicationEventTarget(), 0, &replacement) != noErr)
+                              GetApplicationEventTarget(), kEventHotKeyExclusive,
+                              &replacement) != noErr)
         return false;
     }
     if (registered_)
@@ -472,12 +550,78 @@ private:
   QKeySequence current_;
 };
 
+/// What a worker made ready for a session.
+struct Prepared {
+  CaptureData capture;
+  /// An image's edits, restored from the log beside it.
+  OperationLog log;
+  /// The image's file; empty for a capture or the clipboard.
+  QString filePath;
+  /// A quick capture, copied or saved already: nothing to show.
+  bool done = false;
+};
+using Preparation = std::expected<Prepared, CaptureRequestError>;
+
+/// The display under the pointer for `request`: its pixels and windows for
+/// the picker, or, for a quick full-screen copy or save, that output made.
+/// Any thread.
+Preparation captureScreen(const CaptureRequest &request) {
+  Prepared prepared;
+  CaptureData &capture = prepared.capture;
+  QString error;
+  // A full-screen copy or save needs no picker, so no window list either.
+  const bool instantOutput = request.captureMode == CaptureEditor::CaptureMode::Fullscreen &&
+                             request.quickOutputMode != QuickOutputMode::None &&
+                             request.quickOutputMode != QuickOutputMode::CopyAndPreview;
+  if (!probeFocusedMonitor(capture.monitor, error) ||
+      !captureMonitorPixels(capture.monitor, capture, !instantOutput, error))
+    return std::unexpected(CaptureRequestError{u"Screenshot failed: %1"_s.arg(error), 1});
+  if (!instantOutput)
+    return prepared;
+  const QSize native(qRound(capture.previewSize.width() * capture.monitor.scale),
+                     qRound(capture.previewSize.height() * capture.monitor.scale));
+  const QImage output = capture.monitor.scale <= 1.0 || capture.source.size() == native
+                            ? capture.source
+                            : renderCapture(capture, QRectF(QPointF(), capture.previewSize), {},
+                                            CaptureLook::plain());
+  if (!quickOutput(output, request.quickOutputMode, error, capture.previewSize))
+    return std::unexpected(CaptureRequestError{error, 1});
+  prepared.done = true;
+  return prepared;
+}
+
+/// The image `request` edits, with the edits its log restores. Any thread.
+Preparation loadImage(const CaptureRequest &request) {
+  Prepared prepared;
+  QString error;
+  QImage image;
+  if (request.clipboardInput) {
+    if (!loadClipboardImage(image, error))
+      return std::unexpected(
+          CaptureRequestError{u"Could not load clipboard image: %1"_s.arg(error), 1});
+  } else {
+    prepared.filePath = QUrl(request.filePath).toLocalFile();
+    if (prepared.filePath.isEmpty())
+      prepared.filePath = request.filePath;
+    image = loadImageFile(prepared.filePath, error);
+    if (image.isNull())
+      return std::unexpected(CaptureRequestError{error, 1});
+    const QString sidecar = operationLogPath(prepared.filePath);
+    if (QFile::exists(sidecar) && !loadOperationLog(sidecar, prepared.log, error))
+      return std::unexpected(
+          CaptureRequestError{u"Could not restore operation log: %1"_s.arg(error), 1});
+  }
+  describeFileCapture(prepared.capture, std::move(image), prepared.log);
+  prepared.capture.monitor.name = request.handoffMonitor;
+  return prepared;
+}
+
 /// The resident app. Everything that asks for a capture, an editor or a pin
 /// ends up in route(), which keeps to one capture or editor session at a
 /// time as Linux's instance lock does. GUI thread.
 class AppHost final : public QObject {
 public:
-  explicit AppHost(QString socketPath) : socketPath_(std::move(socketPath)) {}
+  explicit AppHost(QString socketPath);
   ~AppHost() override;
   AppHost(const AppHost &) = delete;
   AppHost &operator=(const AppHost &) = delete;
@@ -486,10 +630,13 @@ public:
   /// bar item, the hotkey. False when the socket cannot be listened on.
   /// Holding the agent lock, so nothing else listens there.
   bool start();
-  /// Acts on `request`, returning once it is under way. A pin opens beside
-  /// whatever is up. A capture closes an open session instead of starting,
-  /// which is how the hotkey toggles the picker; an image replaces it.
-  Outcome route(const CaptureRequest &request);
+  /// Acts on `request`, telling `done` what became of it once that is known.
+  /// A pin opens beside whatever is up, at once. A capture closes the
+  /// session that is up or on its way instead of starting, which is how the
+  /// hotkey toggles the picker. An image replaces the session once it has
+  /// loaded, so one that cannot be opened leaves the open editor as it is,
+  /// which goes as Escape closes it, keeping its edits.
+  void route(const CaptureRequest &request, Completion done = {});
 
 protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
@@ -497,31 +644,58 @@ protected:
 private:
   struct Session {
     QPointer<CaptureEditor> editor;
-    /// Outlives the editor (overlay-surface.hpp); null for a windowed one.
+    /// The editor while it is this session's, which its destroyed signal
+    /// is told by.
+    const QObject *identity = nullptr;
+    /// Outlives the editor's session (overlay-surface.hpp); null for a
+    /// windowed one.
     std::unique_ptr<OverlaySurface> overlay;
     bool windowed = false;
+    /// The pinned document the editor edits; empty for none.
+    QString pinDocument;
+  };
+  /// The session asked for next: a worker prepares it, then it waits for
+  /// the open one to go.
+  struct Pending {
+    CaptureRequest request;
+    Completion done;
+    /// Which worker's answer is this request's.
+    quint64 serial = 0;
+    std::optional<Prepared> prepared;
   };
 
-  Outcome routeArguments(const QStringList &arguments);
-  Outcome startSession(const CaptureRequest &request);
-  Outcome startCapture(const CaptureRequest &request);
-  Outcome startEditor(const CaptureRequest &request);
+  void routeArguments(const QStringList &arguments);
+  void prepare(const CaptureRequest &request, Completion done);
+  void onPrepared(quint64 serial, Preparation preparation);
+  void presentPending();
+  void supersede();
+  void dropPending(const Outcome &outcome);
+  Outcome openPicker(const CaptureRequest &request, CaptureData capture);
+  Outcome openEditor(const CaptureRequest &request, Prepared prepared);
   Outcome present(CaptureEditor *editor, QScreen *screen, bool windowed);
-  void finishSession();
+  void retire(CaptureEditor *editor);
+  void reapRetired();
+  void endSession();
   Outcome openPin(const CaptureRequest::Pin &pin);
   void installLauncher();
   void quitOnSignals();
   void watchDisplays();
   void serve(QLocalSocket *client);
-  QJsonObject answer(const QByteArray &line);
+  void answer(const QByteArray &line, const std::function<void(const QJsonObject &)> &reply);
   bool changeHotkey(const QKeySequence &hotkey);
   void quit();
 
   QString socketPath_;
   QLocalServer server_;
   Session session_;
-  /// The image to edit once the session it replaces has gone.
-  std::optional<CaptureRequest> next_;
+  std::optional<Pending> pending_;
+  quint64 serial_ = 0;
+  /// Gives up on an image whose session to replace will not go: a failed
+  /// dismissal leaves an editor open.
+  QTimer replaceDeadline_;
+  /// Closed editors, deleted once their workers are done (reapRetired()).
+  QList<QPointer<CaptureEditor>> retired_;
+  QTimer reaper_;
   QList<QPointer<QWidget>> pins_;
   bool quitting_ = false;
   /// SIGINT and SIGTERM, handled on their own serial queue.
@@ -530,9 +704,20 @@ private:
   // Leaves Carbon's dispatch before capturing: the picker may run a while.
   GlobalHotkey hotkey_{[this] {
     static_cast<void>(QMetaObject::invokeMethod(
-        this, [this] { static_cast<void>(routeArguments({})); }, Qt::QueuedConnection));
+        this, [this] { routeArguments({}); }, Qt::QueuedConnection));
   }};
 };
+
+AppHost::AppHost(QString socketPath) : socketPath_(std::move(socketPath)) {
+  replaceDeadline_.setSingleShot(true);
+  replaceDeadline_.setInterval(kReplaceMs);
+  connect(&replaceDeadline_, &QTimer::timeout, this, [this] {
+    if (pending_ && pending_->prepared && session_.editor)
+      dropPending(fail(u"The open editor did not close, so OmaCap did not replace it"_s));
+  });
+  reaper_.setInterval(kReapMs);
+  connect(&reaper_, &QTimer::timeout, this, [this] { reapRetired(); });
+}
 
 AppHost::~AppHost() {
   // Nothing may launch into a host that is going, or post to it.
@@ -544,10 +729,14 @@ AppHost::~AppHost() {
   for (const int number : {SIGINT, SIGTERM})
     ::signal(number, SIG_DFL);
   quitting_ = true;
-  next_.reset();
+  pending_.reset();
+  replaceDeadline_.stop();
+  reaper_.stop();
   // While the application is still up: editors and pins drain their workers
   // as they go, and the overlay hands the keyboard back.
   delete session_.editor.data();
+  for (const QPointer<CaptureEditor> &editor : std::as_const(retired_))
+    delete editor.data();
   for (const QPointer<QWidget> &pin : std::as_const(pins_))
     delete pin.data();
 }
@@ -587,18 +776,16 @@ bool AppHost::start() {
   }
   installMenuBar(
       MenuBarActions{
-          .onCapture = [this] { static_cast<void>(routeArguments({})); },
-          .onEditClipboard = [this] { static_cast<void>(routeArguments({u"--clipboard"_s})); },
-          .onOpenFile =
-              [this](const QString &path) {
-                static_cast<void>(routeArguments({u"--file"_s, path}));
-              },
+          .onCapture = [this] { routeArguments({}); },
+          .onEditClipboard = [this] { routeArguments({u"--clipboard"_s}); },
+          .onOpenFile = [this](const QString &path) { routeArguments({u"--file"_s, path}); },
           .onOpenOnboarding = [] { showOnboardingWindow([] { prewarmScreenCapture(); }); },
           .onHotkeyChanged = [this](const QKeySequence &chosen) { return changeHotkey(chosen); },
           .onQuit = [this] { quit(); },
       },
       hotkey_.current());
-  // Finder's open requests reach the application object.
+  // Finder's open requests reach the application object, and a closed
+  // editor's deletion reaches its editor.
   qApp->installEventFilter(this);
   return true;
 }
@@ -608,7 +795,13 @@ bool AppHost::eventFilter(QObject *watched, QEvent *event) {
   if (event->type() == QEvent::FileOpen && watched == qApp) {
     const auto *open = static_cast<QFileOpenEvent *>(event);
     const QString path = open->file().isEmpty() ? open->url().toLocalFile() : open->file();
-    static_cast<void>(routeArguments({u"--file"_s, path}));
+    routeArguments({u"--file"_s, path});
+    return true;
+  }
+  // The session's editor closed (WA_DeleteOnClose): it is hidden, and goes
+  // once its workers are done rather than waiting for them here.
+  if (event->type() == QEvent::DeferredDelete && watched == session_.identity) {
+    retire(session_.editor);
     return true;
   }
   return QObject::eventFilter(watched, event);
@@ -630,7 +823,7 @@ void AppHost::installLauncher() {
                application,
                [host, request = *std::move(request)] {
                  if (host)
-                   static_cast<void>(host->route(request));
+                   host->route(request);
                },
                Qt::QueuedConnection);
   });
@@ -676,188 +869,246 @@ void AppHost::watchDisplays() {
 
 void AppHost::serve(QLocalSocket *client) {
   connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
-  connect(client, &QLocalSocket::readyRead, this, [this, client] {
-    if (!client->canReadLine()) {
-      if (client->bytesAvailable() > kMaxMessageBytes)
-        client->abort();
+  const auto reading = std::make_shared<QMetaObject::Connection>();
+  *reading = connect(client, &QLocalSocket::readyRead, this, [this, client, reading] {
+    // Bounded before anything is parsed, however the bytes arrived.
+    const QByteArray head = client->peek(kMaxMessageBytes + 1);
+    const qsizetype end = head.indexOf('\n');
+    if (end < 0 && head.size() <= kMaxMessageBytes)
       return;
-    }
-    const QJsonObject reply = answer(client->readLine());
-    client->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
-    // Writes what is pending first.
-    client->disconnectFromServer();
+    // One request per connection.
+    disconnect(*reading);
+    const auto reply = [client = QPointer(client)](const QJsonObject &json) {
+      if (!client)
+        return;
+      client->write(QJsonDocument(json).toJson(QJsonDocument::Compact) + '\n');
+      // Writes what is pending first.
+      client->disconnectFromServer();
+    };
+    if (end < 0)
+      return reply(replyJson(2, u"The request is longer than OmaCap reads"_s));
+    answer(client->read(end + 1), reply);
   });
 }
 
-QJsonObject AppHost::answer(const QByteArray &line) {
-  const auto reply = [](int exitCode, const QString &error = {}) {
-    QJsonObject json{{u"exitCode"_s, exitCode}};
-    if (!error.isEmpty())
-      json.insert(u"error"_s, error);
-    return json;
-  };
-  const QJsonObject message = QJsonDocument::fromJson(line).object();
+void AppHost::answer(const QByteArray &line,
+                     const std::function<void(const QJsonObject &)> &reply) {
+  QJsonParseError parsed{};
+  const QJsonDocument document = QJsonDocument::fromJson(line, &parsed);
+  const QJsonObject message = document.object();
+  const QJsonValue version = message[u"version"_s];
+  if (parsed.error != QJsonParseError::NoError || !document.isObject() || !version.isString())
+    return reply(replyJson(2, u"OmaCap could not read the request"_s));
   // After an update, the command line may be newer than the app still
   // running: their requests need not agree.
-  const QString version = message[u"version"_s].toString();
-  if (version != QLatin1StringView(OMACAP_VERSION))
-    return reply(1, u"OmaCap %1 is running; quit it from the menu bar to use OmaCap %2"_s.arg(
-                        QLatin1StringView(OMACAP_VERSION), version));
+  if (version.toString() != QLatin1StringView(OMACAP_VERSION))
+    return reply(replyJson(
+        1, u"OmaCap %1 is running; quit it from the menu bar to use OmaCap %2"_s.arg(
+               QLatin1StringView(OMACAP_VERSION), version.toString())));
+  if (!unknownKey(message, {u"version"_s, u"request"_s}).isEmpty())
+    return reply(replyJson(2, u"OmaCap could not read the request"_s));
   if (!message.contains(u"request"_s))
-    return reply(0);
+    return reply(replyJson(0));
+  if (!message[u"request"_s].isObject())
+    return reply(replyJson(2, u"OmaCap could not read the request"_s));
   const auto request = decodeRequest(message[u"request"_s].toObject());
   if (!request)
-    return reply(2, u"OmaCap could not read the request"_s);
-  const Outcome routed = route(*request);
-  return routed ? reply(0) : reply(routed.error().exitCode, routed.error().message);
+    return reply(replyJson(2, request.error()));
+  route(*request, [reply](const Outcome &outcome) {
+    reply(outcome ? replyJson(0) : replyJson(outcome.error().exitCode, outcome.error().message));
+  });
 }
 
-Outcome AppHost::routeArguments(const QStringList &arguments) {
-  auto request = requestFor(arguments);
-  if (!request)
-    return fail(request.error().message, request.error().exitCode);
-  return route(*request);
-}
-
-Outcome AppHost::route(const CaptureRequest &request) {
-  if (quitting_)
-    return std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1});
-  if (request.pin)
-    return openPin(*request.pin);
-  if (session_.editor) {
-    next_ = request.editingImage() ? std::optional(request) : std::nullopt;
-    // Deleted once closed (present()); its going starts next_.
-    session_.editor->close();
-    return {};
+void AppHost::routeArguments(const QStringList &arguments) {
+  const auto request = requestFor(arguments);
+  if (!request) {
+    static_cast<void>(fail(request.error().message, request.error().exitCode));
+    return;
   }
-  return startSession(request);
+  route(*request);
 }
 
-Outcome AppHost::startSession(const CaptureRequest &request) {
-  if (request.editingImage())
-    return startEditor(request);
+void AppHost::route(const CaptureRequest &request, Completion done) {
+  if (quitting_)
+    return complete(done, std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
+  if (request.pin)
+    return complete(done, openPin(*request.pin));
+  if (!request.editingImage()) {
+    if (session_.editor || pending_) {
+      supersede();
+      if (session_.editor)
+        session_.editor->dismiss();
+      return complete(done, {});
+    }
+    return prepare(request, std::move(done));
+  }
+  if (request.pinDocument) {
+    if (!PinSnapshotFile::isOwnedPath(*request.pinDocument))
+      return complete(done, fail(u"Invalid pinned document"_s));
+    // A pin's Edit while its editor is open: that editor comes forward. The
+    // pin's file does not have the edits it has not yet returned. A handoff
+    // between the editors, which carries them, replaces it.
+    if (request.handoffToken.isEmpty() && session_.editor &&
+        QFileInfo(*request.pinDocument).absoluteFilePath() == session_.pinDocument) {
+      if (session_.windowed)
+        activateApp();
+      session_.editor->raise();
+      session_.editor->activateWindow();
+      return complete(done, {});
+    }
+  }
+  supersede();
+  prepare(request, std::move(done));
+}
+
+void AppHost::prepare(const CaptureRequest &request, Completion done) {
   // Without it macOS hands over the wallpaper instead of the screen. The
   // test capture source needs none.
-  if (!hasScreenCapturePermission() && qEnvironmentVariableIsEmpty("OMACAP_TEST_CAPTURE")) {
+  if (!request.editingImage() && !hasScreenCapturePermission() &&
+      qEnvironmentVariableIsEmpty("OMACAP_TEST_CAPTURE")) {
     showOnboardingWindow([] { prewarmScreenCapture(); });
-    return std::unexpected(CaptureRequestError{
-        u"OmaCap needs the Screen Recording permission: allow it in the window that opened"_s, 1});
+    return complete(
+        done, std::unexpected(CaptureRequestError{u"OmaCap needs the Screen Recording "
+                                                  u"permission: allow it in the window that "
+                                                  u"opened"_s,
+                                                  1}));
   }
-  return startCapture(request);
+  const quint64 serial = ++serial_;
+  pending_ = Pending{.request = request, .done = std::move(done), .serial = serial};
+  // Off this thread: ScreenCaptureKit may take seconds, and so may a large
+  // image, while the menu bar and the hotkey stay live.
+  static_cast<void>(
+      QtConcurrent::run(request.editingImage() ? &loadImage : &captureScreen, request)
+          .then(this, [this, serial](Preparation preparation) {
+            onPrepared(serial, std::move(preparation));
+          }));
 }
 
-Outcome AppHost::startCapture(const CaptureRequest &request) {
-  CaptureData capture;
-  QString error;
-  // A full-screen copy or save needs no picker, so no window list either.
-  const bool instantOutput = request.captureMode == CaptureEditor::CaptureMode::Fullscreen &&
-                             request.quickOutputMode != QuickOutputMode::None &&
-                             request.quickOutputMode != QuickOutputMode::CopyAndPreview;
-  if (!probeFocusedMonitor(capture.monitor, error) ||
-      !captureMonitorPixels(capture.monitor, capture, !instantOutput, error))
-    return fail(u"Screenshot failed: %1"_s.arg(error));
+void AppHost::onPrepared(quint64 serial, Preparation preparation) {
+  // Superseded meanwhile; its requester has heard.
+  if (!pending_ || pending_->serial != serial)
+    return;
+  if (!preparation)
+    return dropPending(fail(preparation.error().message, preparation.error().exitCode));
+  if (preparation->done)
+    return dropPending({});
+  pending_->prepared = *std::move(preparation);
+  if (!session_.editor)
+    return presentPending();
+  // Up once the open session has gone (endSession()), its edits kept.
+  session_.editor->dismiss();
+  replaceDeadline_.start();
+}
 
-  if (instantOutput) {
-    const QSize native(qRound(capture.previewSize.width() * capture.monitor.scale),
-                       qRound(capture.previewSize.height() * capture.monitor.scale));
-    const QImage output = capture.monitor.scale <= 1.0 || capture.source.size() == native
-                              ? capture.source
-                              : renderCapture(capture, QRectF(QPointF(), capture.previewSize), {},
-                                              CaptureLook::plain());
-    if (!quickOutput(output, request.quickOutputMode, error, capture.previewSize))
-      return fail(error);
-    return {};
-  }
+void AppHost::presentPending() {
+  replaceDeadline_.stop();
+  Pending pending = *std::exchange(pending_, std::nullopt);
+  const Outcome shown = pending.request.editingImage()
+                            ? openEditor(pending.request, *std::move(pending.prepared))
+                            : openPicker(pending.request, std::move(pending.prepared->capture));
+  complete(pending.done, shown);
+}
+
+void AppHost::supersede() {
+  if (!pending_)
+    return;
+  // A capture cancelled by a newer request ends as on Linux, where a second
+  // capture dismisses the first; an image that never opened is a failure.
+  dropPending(pending_->request.editingImage()
+                  ? Outcome(std::unexpected(CaptureRequestError{
+                        u"OmaCap was asked for something else before the image opened"_s, 1}))
+                  : Outcome());
+}
+
+void AppHost::dropPending(const Outcome &outcome) {
+  replaceDeadline_.stop();
+  if (const auto pending = std::exchange(pending_, std::nullopt))
+    complete(pending->done, outcome);
+}
+
+Outcome AppHost::openPicker(const CaptureRequest &request, CaptureData capture) {
   qInfo().noquote() << u"Captured %1 with %2 selectable windows"_s.arg(capture.monitor.name)
                            .arg(capture.windows.size());
-  QScreen *screen = screenNamed(capture.monitor.name);
+  QScreen *screen = screenFor(capture.monitor);
   auto *editor = new CaptureEditor(std::move(capture), request.captureMode,
                                    request.quickOutputMode, {}, nullptr, request.editorWindowMode);
   return present(editor, screen, false);
 }
 
-Outcome AppHost::startEditor(const CaptureRequest &request) {
+Outcome AppHost::openEditor(const CaptureRequest &request, Prepared prepared) {
+  // Taken now, not when asked: until the session it replaces has gone, the
+  // document may be that session's to write back to. The lock is shared.
   std::shared_ptr<PinSnapshotFile> pinDocument;
   if (request.pinDocument) {
-    if (!PinSnapshotFile::isOwnedPath(*request.pinDocument))
-      return fail(u"Invalid pinned document"_s);
     pinDocument = std::make_shared<PinSnapshotFile>(*request.pinDocument);
     if (!pinDocument->isLocked())
       return fail(u"Could not retain the pinned document"_s);
   }
-  QImage image;
-  OperationLog restoredLog;
-  QString error;
-  QString filePath;
-  if (request.clipboardInput) {
-    if (!loadClipboardImage(image, error))
-      return fail(u"Could not load clipboard image: %1"_s.arg(error));
-  } else {
-    filePath = QUrl(request.filePath).toLocalFile();
-    if (filePath.isEmpty())
-      filePath = request.filePath;
-    if (!image.load(filePath))
-      return fail(u"Could not load image: %1"_s.arg(filePath));
-    const QString sidecar = operationLogPath(filePath);
-    if (QFile::exists(sidecar) && !loadOperationLog(sidecar, restoredLog, error))
-      return fail(u"Could not restore operation log: %1"_s.arg(error));
-    // Private handoff files are ours once source and log are in memory.
-    removeEditorHandoff(filePath, request.handoffToken);
-  }
+  const QString filePath = prepared.filePath;
   qInfo().noquote() << u"Opened %1 for annotation (%2x%3)"_s
                            .arg(filePath.isEmpty() ? u"clipboard image"_s : filePath)
-                           .arg(image.width())
-                           .arg(image.height());
-  CaptureData capture;
-  describeFileCapture(capture, image, restoredLog);
-  capture.monitor.name = request.handoffMonitor;
-  const QSize preview = capture.previewSize;
-  QScreen *screen = screenNamed(capture.monitor.name);
-
-  auto *editor = new CaptureEditor(std::move(capture), CaptureEditor::CaptureMode::File,
-                                   request.quickOutputMode, restoredLog);
-  editor->setPinDocument(std::move(pinDocument));
+                           .arg(prepared.capture.source.width())
+                           .arg(prepared.capture.source.height());
+  const QSize preview = prepared.capture.previewSize;
+  QScreen *screen = screenFor(prepared.capture.monitor);
+  auto *editor = new CaptureEditor(std::move(prepared.capture), CaptureEditor::CaptureMode::File,
+                                   request.quickOutputMode, std::move(prepared.log));
+  editor->setPinDocument(pinDocument);
   // --editor, or the config's [editor] mode, as on Linux: W hands an image
   // between the two.
-  if (!request.editorWindowMode)
-    return present(editor, screen, false);
-
-  editor->setWindowedPresentation(true);
-  editor->setWindowedBackdropOpaque(loadEditorWindowBackdropOpaque(defaultConfigPath()));
-  editor->setWindowTitle(filePath.isEmpty()
-                             ? u"OmaCap"_s
-                             : u"OmaCap %1"_s.arg(QFileInfo(filePath).fileName()));
-  // Hug what is being annotated: a handed-off capture keeps its whole
-  // monitor underneath its selection.
-  const QSizeF selection = editor->currentSelection().size();
-  const QSize hugged = selection.isEmpty() ? preview : selection.toSize();
-  const int legendHeight =
-      hotkeyLegendAnchoredSize(editorHotkeyEntries(), std::max(392, hugged.width() + 100))
-          .height();
-  const QRect available = screen->availableGeometry();
-  editor->setMinimumSize(640, 420);
-  editor->resize(editorWindowSize(hugged, available.size(), legendHeight));
-  editor->setScreen(screen);
-  editor->move(available.center() - editor->rect().center());
-  return present(editor, screen, true);
+  if (request.editorWindowMode) {
+    editor->setWindowedPresentation(true);
+    editor->setWindowedBackdropOpaque(loadEditorWindowBackdropOpaque(defaultConfigPath()));
+    editor->setWindowTitle(filePath.isEmpty()
+                               ? u"OmaCap"_s
+                               : u"OmaCap %1"_s.arg(QFileInfo(filePath).fileName()));
+    // Hug what is being annotated: a handed-off capture keeps its whole
+    // monitor underneath its selection.
+    const QSizeF selection = editor->currentSelection().size();
+    const QSize hugged = selection.isEmpty() ? preview : selection.toSize();
+    const int legendHeight =
+        hotkeyLegendAnchoredSize(editorHotkeyEntries(), std::max(392, hugged.width() + 100))
+            .height();
+    const QRect available = screen->availableGeometry();
+    editor->setMinimumSize(640, 420);
+    editor->resize(editorWindowSize(hugged, available.size(), legendHeight));
+    editor->setScreen(screen);
+    editor->move(available.center() - editor->rect().center());
+  }
+  const Outcome shown = present(editor, screen, request.editorWindowMode);
+  if (!shown)
+    return shown;
+  session_.pinDocument = pinDocument ? pinDocument->path() : QString();
+  // Private handoff files are ours once the editor holds source and log.
+  if (!filePath.isEmpty())
+    static_cast<void>(QtConcurrent::run([filePath, token = request.handoffToken] {
+      static_cast<void>(removeEditorHandoff(filePath, token));
+    }));
+  return shown;
 }
 
 Outcome AppHost::present(CaptureEditor *editor, QScreen *screen, bool windowed) {
-  // Closing deletes it, and its going ends the session (finishSession).
+  // Closing hides it and ends the session; the host deletes it once its
+  // workers are done (eventFilter()).
   editor->setAttribute(Qt::WA_DeleteOnClose);
+  std::unique_ptr<OverlaySurface> overlay;
   if (!windowed) {
     editor->setScreen(screen);
     editor->setGeometry(screen->geometry());
-    session_.overlay = OverlaySurface::attach(*editor, screen);
-    if (!session_.overlay) {
+    overlay = OverlaySurface::attach(*editor, screen);
+    if (!overlay) {
       delete editor;
       return fail(u"Could not create the capture overlay"_s);
     }
-    editor->setOverlaySurface(session_.overlay.get());
+    editor->setOverlaySurface(overlay.get());
   }
-  session_.editor = editor;
-  session_.windowed = windowed;
-  connect(editor, &QObject::destroyed, this, [this] { finishSession(); });
+  session_ = Session{
+      .editor = editor, .identity = editor, .overlay = std::move(overlay), .windowed = windowed};
+  // Deleted while still the session's: the host is going.
+  connect(editor, &QObject::destroyed, this, [this, editor] {
+    if (session_.identity == editor)
+      endSession();
+  });
   if (windowed)
     setInDock(true);
   editor->show();
@@ -871,17 +1122,42 @@ Outcome AppHost::present(CaptureEditor *editor, QScreen *screen, bool windowed) 
   return {};
 }
 
-void AppHost::finishSession() {
+void AppHost::retire(CaptureEditor *editor) {
+  retired_.append(editor);
+  endSession();
+  reapRetired();
+}
+
+void AppHost::reapRetired() {
+  // Deleted only once idle, so ~CaptureEditor never waits on this thread.
+  QList<CaptureEditor *> idle;
+  retired_.removeIf([&idle](const QPointer<CaptureEditor> &editor) {
+    if (editor && !editor->workersIdle())
+      return false;
+    if (editor)
+      idle.append(editor);
+    return true;
+  });
+  qDeleteAll(idle);
+  if (retired_.isEmpty())
+    reaper_.stop();
+  else if (!reaper_.isActive())
+    reaper_.start();
+}
+
+void AppHost::endSession() {
   // Goes at the end, after the next session is up: the overlay gives the
   // keyboard back to the app it took it from only when nothing of OmaCap's
-  // took it over.
+  // took it over, and an overlay replacing it gives it back instead.
+  if (session_.editor)
+    session_.editor->setOverlaySurface(nullptr);
   const std::unique_ptr<OverlaySurface> overlay = std::move(session_.overlay);
   session_ = {};
   if (quitting_)
     return;
   setInDock(false);
-  if (auto next = std::exchange(next_, std::nullopt))
-    static_cast<void>(startSession(*next));
+  if (pending_ && pending_->prepared)
+    presentPending();
 }
 
 Outcome AppHost::openPin(const CaptureRequest::Pin &pin) {
@@ -908,7 +1184,7 @@ bool AppHost::changeHotkey(const QKeySequence &hotkey) {
 
 void AppHost::quit() {
   quitting_ = true;
-  next_.reset();
+  dropPending(std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
   // The host's destructor closes what is open once the event loop is done.
   QCoreApplication::quit();
 }
@@ -933,7 +1209,13 @@ QImage selfCheckSource() {
 int runApp(const AppLaunch &launch) {
   const QString runtime = omacapRuntimeDir();
   if (runtime.isEmpty()) {
-    qCritical("Could not create OmaCap's private runtime directory");
+    // The socket and the lock would be in a different place for every
+    // working directory.
+    if (const QString override = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
+        !override.isEmpty() && !QDir::isAbsolutePath(override))
+      qCritical("OMACAP_RUNTIME_DIR must be an absolute path, not %s", qUtf8Printable(override));
+    else
+      qCritical("Could not create OmaCap's private runtime directory");
     return 1;
   }
   const QString socketPath = QDir(runtime).filePath(u"agent.sock"_s);
@@ -943,14 +1225,17 @@ int runApp(const AppLaunch &launch) {
     return *answered;
   }
   if (!launch.resident) {
-    if (launchResidentApp()) {
-      if (const auto answered = forwardOnceListening(socketPath, launch.request))
-        return *answered;
-      qCritical("OmaCap.app started but did not answer");
+    // Never the resident app itself: from a terminal, macOS would hold the
+    // terminal responsible for Screen Recording.
+    if (!launchResidentApp()) {
+      qCritical("Could not start OmaCap.app through LaunchServices; open OmaCap.app, or run "
+                "OmaCap --agent");
       return 1;
     }
-    // Screen Recording is then asked for on the terminal's behalf.
-    qWarning("Could not start OmaCap.app through LaunchServices; running it in this process");
+    if (const auto answered = forwardOnceListening(socketPath, launch.request))
+      return *answered;
+    qCritical("OmaCap.app started but did not answer");
+    return 1;
   }
 
   QLockFile lock(QDir(runtime).filePath(u"agent.lock"_s));
@@ -969,7 +1254,7 @@ int runApp(const AppLaunch &launch) {
   if (!host.start())
     return 1;
   if (launch.request)
-    static_cast<void>(host.route(*launch.request));
+    host.route(*launch.request);
   return QApplication::exec();
 }
 

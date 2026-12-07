@@ -11,6 +11,7 @@
 #include "video-ipc.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QElapsedTimer>
@@ -124,8 +125,9 @@ bool checkPaths(QString &error) {
   return true;
 }
 
-/// The runtime directory fails closed: a symlink in its place is refused
-/// rather than written through, and a missing or loose one ends up 0700.
+/// The runtime directory fails closed: a symlink in its place, or at the
+/// app's own directory above the default one, is refused rather than written
+/// through, as is a relative override; a missing or loose one ends up 0700.
 bool checkRuntimeDirectorySafety(QString &error) {
   const QString runtime = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
   const auto restore = qScopeGuard([&runtime] { qputenv("OMACAP_RUNTIME_DIR", runtime.toUtf8()); });
@@ -182,6 +184,47 @@ bool checkRuntimeDirectorySafety(QString &error) {
   qputenv("OMACAP_RUNTIME_DIR", loose.toUtf8());
   if (omacapRuntimeDir() != loose || !privateDirectory(loose)) {
     error = QStringLiteral("A 0755 runtime directory was not tightened to 0700");
+    return false;
+  }
+
+  // Relative, the agent's lock and socket would land in whatever directory
+  // each OmaCap was started from.
+  const QString relative = QStringLiteral("omacap-relative-runtime-check/run");
+  const bool relativeExisted = QFileInfo::exists(relative);
+  qputenv("OMACAP_RUNTIME_DIR", relative.toUtf8());
+  if (const QString shown = omacapRuntimeDir(); !shown.isEmpty() ||
+      !secureRuntimeDirectory().isEmpty() || QFileInfo::exists(relative) != relativeExisted) {
+    error = QStringLiteral("A relative runtime directory was accepted: %1").arg(shown);
+    return false;
+  }
+
+  // The default directory under Caches: its omacap and run are both ours.
+  const QString caches = scratch.filePath(QStringLiteral("Caches"));
+  const QString ours = QDir(caches).filePath(QStringLiteral("omacap"));
+  if (const QString made = runtimeDirUnder(caches);
+      made != QDir(ours).filePath(QStringLiteral("run")) || !privateDirectory(ours) ||
+      !privateDirectory(made)) {
+    error = QStringLiteral("The default runtime directory was not made private: %1").arg(made);
+    return false;
+  }
+  const QString linkedCaches = scratch.filePath(QStringLiteral("LinkedCaches"));
+  const QString elsewhere = scratch.filePath(QStringLiteral("elsewhere-omacap"));
+  const QString linkedRun = scratch.filePath(QStringLiteral("RunLinkedCaches"));
+  if (!QDir().mkpath(linkedCaches) || !QDir().mkpath(elsewhere) ||
+      !QFile::link(elsewhere, QDir(linkedCaches).filePath(QStringLiteral("omacap"))) ||
+      !QDir().mkpath(QDir(linkedRun).filePath(QStringLiteral("omacap"))) ||
+      !QFile::link(elsewhere, QDir(linkedRun).filePath(QStringLiteral("omacap/run")))) {
+    error = QStringLiteral("Could not set up the linked Caches directories");
+    return false;
+  }
+  if (const QString made = runtimeDirUnder(linkedCaches);
+      !made.isEmpty() || QFileInfo::exists(QDir(elsewhere).filePath(QStringLiteral("run")))) {
+    error = QStringLiteral("A symlinked omacap directory under Caches was written through: %1")
+                .arg(made);
+    return false;
+  }
+  if (const QString made = runtimeDirUnder(linkedRun); !made.isEmpty()) {
+    error = QStringLiteral("A symlinked run directory under Caches was accepted: %1").arg(made);
     return false;
   }
   return true;
@@ -550,6 +593,83 @@ bool checkClipboard(QString &error) {
                   .arg(pasted.width())
                   .arg(pasted.height())
                   .arg(failure);
+      return false;
+    }
+  }
+
+  // OmaCap.app turns Qt's own limit off (0) for the tall images it opens;
+  // the clipboard still keeps a ceiling. A 16384 px square, a gigabyte
+  // decoded, is refused from a tiny PNG whichever decoder reads it, and a
+  // picture of ordinary size still pastes.
+  {
+    const int limit = QImageReader::allocationLimit();
+    const auto restoreLimit = qScopeGuard([limit] { QImageReader::setAllocationLimit(limit); });
+    QImageReader::setAllocationLimit(0);
+    QByteArray bomb;
+    {
+      QImage huge(16384, 16384, QImage::Format_Mono);
+      huge.fill(0);
+      QBuffer buffer(&bomb);
+      if (!buffer.open(QIODevice::WriteOnly) || !huge.save(&buffer, "PNG")) {
+        error = QStringLiteral("Could not encode the oversized PNG fixture");
+        return false;
+      }
+    }
+    send<long>(board, "clearContents");
+    if (!put(bomb, QStringLiteral("public.png"))) {
+      error = QStringLiteral("Could not put the oversized PNG on the private pasteboard");
+      return false;
+    }
+    if (const auto [pasted, failure] = paste();
+        !pasted.isNull() || failure != QStringLiteral("Clipboard image could not be decoded")) {
+      error = QStringLiteral("With Qt's limit off, a %1 byte PNG declaring 16384x16384 was "
+                             "decoded (%2x%3): %4")
+                  .arg(bomb.size())
+                  .arg(pasted.width())
+                  .arg(pasted.height())
+                  .arg(failure);
+      return false;
+    }
+    send<long>(board, "clearContents");
+    if (!put(encodeWithImageIO(tiffPicture, CFSTR("public.tiff")), QStringLiteral("public.tiff"))) {
+      error = QStringLiteral("Could not put the TIFF fixture back on the private pasteboard");
+      return false;
+    }
+    if (const auto [pasted, failure] = paste(); !samePixels(pasted, tiffPicture)) {
+      error =
+          QStringLiteral("With Qt's limit off, an ordinary TIFF did not paste: %1").arg(failure);
+      return false;
+    }
+  }
+
+  // Finder's Open With offers what only ImageIO reads (a TIFF here, which
+  // the bundle's Qt has no plugin for): loadImageFile() opens it.
+  {
+    const QString tiffPath = scratch.filePath(QStringLiteral("opened.tiff"));
+    QFile tiffFile(tiffPath);
+    const QByteArray tiffBytes = encodeWithImageIO(tiffPicture, CFSTR("public.tiff"));
+    if (!tiffFile.open(QIODevice::WriteOnly) || tiffFile.write(tiffBytes) != tiffBytes.size()) {
+      error = QStringLiteral("Could not write the TIFF file fixture");
+      return false;
+    }
+    tiffFile.close();
+    if (const auto [opened, failure] = onWorker([tiffPath] {
+          QString loadError;
+          QImage loaded = loadImageFile(tiffPath, loadError);
+          return std::pair{loaded, loadError};
+        });
+        !samePixels(opened, tiffPicture)) {
+      error = QStringLiteral("A TIFF file did not open: %1").arg(failure);
+      return false;
+    }
+    const QString missing = scratch.filePath(QStringLiteral("none.png"));
+    if (const auto [opened, failure] = onWorker([missing] {
+          QString loadError;
+          QImage loaded = loadImageFile(missing, loadError);
+          return std::pair{loaded, loadError};
+        });
+        !opened.isNull() || !failure.startsWith(QStringLiteral("Could not load image: "))) {
+      error = QStringLiteral("A missing file opened, or said nothing: %1").arg(failure);
       return false;
     }
   }
