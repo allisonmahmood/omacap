@@ -364,7 +364,8 @@ public:
     processLauncher_ = std::move(launcher);
   }
   /** Re-presents this edit in the other editor (window or overlay) by
-   *  spawning it on the handoff document and closing this one. */
+   *  spawning it on the handoff document and closing this one once that is
+   *  launched; on macOS, once it is ready, so a failure keeps this one. */
   void handOffEditor(bool toWindow);
   /// The overlay surface this editor lives on; null in a window or a test.
   /// The scroll state toggles its keyboard while the page underneath is live.

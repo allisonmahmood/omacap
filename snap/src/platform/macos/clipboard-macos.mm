@@ -17,6 +17,7 @@
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 
+#include <algorithm>
 #include <limits>
 
 namespace {
@@ -52,20 +53,27 @@ bool writeToPasteboard(NSData *data, NSPasteboardType type, QString &error) {
 /// must not let a pasted header ask for gigabytes. Qt's own default.
 constexpr qint64 kFallbackDecodeBudget = qint64(256) << 20;
 
-/// Whether a `width` x `height` picture may be decoded: a size QImage holds,
-/// within the budget Qt keeps for its own readers (allocationLimit()), or
-/// kFallbackDecodeBudget while that is off.
-bool withinDecodeBudget(qint64 width, qint64 height) {
-  if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4 ||
+/// Bytes a decoded pixel takes: what the decoder makes, and never less than
+/// the 32-bit ARGB the editor converts every picture to.
+qint64 decodedPixelBytes(qint64 bitsPerPixel) {
+  return std::max<qint64>(4, (bitsPerPixel + 7) / 8);
+}
+
+/// Whether a `width` x `height` picture of `pixelBytes` a pixel may be
+/// decoded: a size QImage holds, within the budget Qt keeps for its own
+/// readers (allocationLimit()), or kFallbackDecodeBudget while that is off.
+/// A 16-bit picture takes twice what an 8-bit one does.
+bool withinDecodeBudget(qint64 width, qint64 height, qint64 pixelBytes) {
+  if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / pixelBytes ||
       height > std::numeric_limits<int>::max())
     return false;
   const int limit = QImageReader::allocationLimit();
   const qint64 budget = limit > 0 ? qint64(limit) << 20 : kFallbackDecodeBudget;
-  return width * height * 4 <= budget;
+  return width * height * pixelBytes <= budget;
 }
 
 /// Decodes what Qt cannot (TIFF, HEIC and the rest ImageIO reads), in sRGB,
-/// once its header shows it fits the decode budget.
+/// once its header shows it fits the decode budget at the depth it declares.
 QImage decodeWithImageIO(NSData *data) {
   CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
   if (!source)
@@ -74,8 +82,11 @@ QImage decodeWithImageIO(NSData *data) {
       CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));
   NSNumber *declaredWidth = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
   NSNumber *declaredHeight = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
+  // Bits per channel; ImageIO decodes four channels at that depth.
+  NSNumber *declaredDepth = properties[(__bridge NSString *)kCGImagePropertyDepth];
   CGImageRef picture = nullptr;
-  if (withinDecodeBudget(declaredWidth.longLongValue, declaredHeight.longLongValue)) {
+  if (withinDecodeBudget(declaredWidth.longLongValue, declaredHeight.longLongValue,
+                         decodedPixelBytes(4 * declaredDepth.longLongValue))) {
     NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
     picture = CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)options);
   }
@@ -85,7 +96,7 @@ QImage decodeWithImageIO(NSData *data) {
   const auto width = CGImageGetWidth(picture);
   const auto height = CGImageGetHeight(picture);
   QImage image;
-  if (withinDecodeBudget(qint64(width), qint64(height)))
+  if (withinDecodeBudget(qint64(width), qint64(height), 4))
     image = QImage(int(width), int(height), QImage::Format_ARGB32_Premultiplied);
   if (image.isNull()) {
     CGImageRelease(picture);
@@ -109,15 +120,18 @@ QImage decodeWithImageIO(NSData *data) {
 }
 
 /// What Qt reads from `bytes`, unless its header asks for more than the
-/// decode budget: Qt's readers keep only a limit that is on.
+/// decode budget in the format Qt would decode it to (a 16-bit PNG is
+/// RGBA64): Qt's readers keep only a limit that is on.
 QImage decodeWithQt(const QByteArray &bytes) {
   QBuffer buffer;
   buffer.setData(bytes);
   if (!buffer.open(QIODevice::ReadOnly))
     return {};
   QImageReader reader(&buffer);
+  const qint64 pixelBytes =
+      decodedPixelBytes(QImage::toPixelFormat(reader.imageFormat()).bitsPerPixel());
   if (const QSize size = reader.size();
-      size.isValid() && !withinDecodeBudget(size.width(), size.height()))
+      size.isValid() && !withinDecodeBudget(size.width(), size.height(), pixelBytes))
     return {};
   return reader.read();
 }

@@ -44,6 +44,8 @@ QScreen *platformScreenForMonitor(const MonitorInfo &monitor) {
   return nullptr;
 }
 
+quint32 platformDisplayId(QScreen *) { return 0; }
+
 bool platformNeedsChooserPreparation() {
   // Window rules are Hyprland's; other Qt platforms, such as the offscreen
   // one tests use, map choosers without them. Read here, on the GUI thread:

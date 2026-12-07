@@ -3593,8 +3593,11 @@ void CaptureEditor::handOffEditor(bool toWindow) {
   const QString program = QCoreApplication::applicationFilePath();
   const auto launcher = processLauncher_;
   const auto pinDocument = pinDocument_;
-  const QString monitor = windowedPresentation_ && screen()
-                              ? screen()->name() : capture_.monitor.name;
+  QScreen *shownOn = windowedPresentation_ ? screen() : nullptr;
+  const QString monitor = shownOn ? shownOn->name() : capture_.monitor.name;
+  // Twin monitors share a name on macOS; Linux's display is always 0, so
+  // its arguments never carry one.
+  const quint32 display = shownOn ? platformDisplayId(shownOn) : capture_.monitor.displayId;
   auto *watcher = new QFutureWatcher<QString>(this);
   connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, snapshotsSuppressed] {
     const QString error = watcher->result();
@@ -3609,7 +3612,7 @@ void CaptureEditor::handOffEditor(bool toWindow) {
       setStatus(error);
     }
   });
-  watcher->setFuture(QtConcurrent::run([source, log, program, toWindow, launcher, pendingSnapshot, monitor, pinDocument]() mutable {
+  watcher->setFuture(QtConcurrent::run([source, log, program, toWindow, launcher, pendingSnapshot, monitor, display, pinDocument]() mutable {
     // A replacement process waits only briefly for the instance lock.
     // Finish existing persistence here, without blocking the GUI, before it
     // can ask this process to exit. Coalesced autosaves are suppressed above.
@@ -3627,8 +3630,13 @@ void CaptureEditor::handOffEditor(bool toWindow) {
                                             : QStringLiteral("overlay"),
                                    QStringLiteral("--handoff-monitor"), monitor,
                                    QStringLiteral("--handoff-token"), token};
+      if (display != 0)
+        arguments << QStringLiteral("--handoff-display") << QString::number(display);
       if (pinDocument)
         arguments << QStringLiteral("--pin-document") << pinDocument->path();
+      // On macOS this returns once the replacement is ready to take over (the
+      // image loaded, the pin document held), so one that cannot open leaves
+      // this editor, and its edits, as they are.
       const bool launched = launcher ? launcher(program, arguments)
                                     : launchOmacap(arguments);
       if (launched) {

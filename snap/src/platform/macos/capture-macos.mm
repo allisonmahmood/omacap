@@ -1,6 +1,6 @@
 /** @fileoverview macOS behind capture.hpp's monitor, pointer and pixel
- *  probes, platform.hpp's platformScreenForMonitor(), and
- *  prewarmScreenCapture() (screen-permission.hpp), which warms the
+ *  probes, platform.hpp's platformScreenForMonitor() and platformDisplayId(),
+ *  and prewarmScreenCapture() (screen-permission.hpp), which warms the
  *  ScreenCaptureKit content kept here.
  *
  *  A display is its CGDirectDisplayID, which MonitorInfo::displayId carries:
@@ -646,6 +646,10 @@ QScreen *platformScreenForMonitor(const MonitorInfo &monitor) {
     return *named;
   const auto placed = std::ranges::find(screens, monitor.geometry, &QScreen::geometry);
   return placed != screens.end() ? *placed : nullptr;
+}
+
+quint32 platformDisplayId(QScreen *screen) {
+  return screen ? displayOf(screen).value_or(0) : 0;
 }
 
 void prewarmScreenCapture() {

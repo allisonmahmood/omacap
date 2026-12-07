@@ -54,10 +54,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -151,6 +155,7 @@ QJsonObject encodeRequest(const CaptureRequest &request) {
       {u"recordPicker"_s, request.recordPicker},
       {u"handoffToken"_s, request.handoffToken},
       {u"handoffMonitor"_s, request.handoffMonitor},
+      {u"handoffDisplay"_s, qint64(request.handoffDisplay)},
   };
   if (request.pin)
     json.insert(u"pin"_s, QJsonObject{{u"path"_s, absolutePath(request.pin->path)},
@@ -176,6 +181,14 @@ bool readField(const QJsonValue &value, bool &out) {
   return true;
 }
 
+bool readField(const QJsonValue &value, quint32 &out) {
+  const qint64 raw = value.toInteger(-1);
+  if (raw < 0 || raw > std::numeric_limits<quint32>::max())
+    return false;
+  out = quint32(raw);
+  return true;
+}
+
 /// An enum, sent as its number, from its first value to `last`.
 template <typename Enum>
   requires std::is_enum_v<Enum>
@@ -187,27 +200,59 @@ bool readField(const QJsonValue &value, Enum &out, Enum last) {
   return true;
 }
 
-/// The first of `json`'s keys not in `known`; empty when it has none.
-QString unknownKey(const QJsonObject &json, const QStringList &known) {
+/// The first of `json`'s keys not in `known`, the empty key "" included;
+/// none when it has none.
+std::optional<QString> unknownKey(const QJsonObject &json, const QStringList &known) {
   const QStringList keys = json.keys();
   const auto unknown =
       std::ranges::find_if(keys, [&known](const QString &key) { return !known.contains(key); });
-  return unknown != keys.end() ? *unknown : QString();
+  return unknown != keys.end() ? std::optional(*unknown) : std::nullopt;
+}
+
+/// Why resolveCaptureRequest() refuses a command line asking for
+/// `request`, in its words: options that conflict, or what macOS cannot do.
+/// None for a request a command line can make.
+std::optional<QString> refusal(const CaptureRequest &request) {
+  using Mode = CaptureEditor::CaptureMode;
+  if (!kPlatformRecord && request.recordPicker)
+    return u"Recording is not available on this platform"_s;
+  if (!kPlatformScrollCapture && request.captureMode == Mode::Scroll)
+    return u"Scroll capture is not available on this platform"_s;
+  // A pin is all a pinning command line asks for; its editor mode is the
+  // config's, and may be either.
+  if (request.pin) {
+    if (request.editingImage() || request.captureMode != Mode::Smart ||
+        request.quickOutputMode != QuickOutputMode::None || request.pinDocument ||
+        !request.handoffToken.isEmpty() || !request.handoffMonitor.isEmpty() ||
+        request.handoffDisplay != 0)
+      return u"Pinned mode cannot be combined with capture or edit targets"_s;
+    return std::nullopt;
+  }
+  // Smart is also what no capture mode resolves to.
+  if (!request.filePath.isEmpty() && request.captureMode != Mode::Smart)
+    return u"An image file cannot be combined with a capture mode"_s;
+  if (request.clipboardInput && (!request.filePath.isEmpty() || request.captureMode != Mode::Smart))
+    return u"Clipboard input cannot be combined with another target"_s;
+  if (request.editingImage() && request.quickOutputMode != QuickOutputMode::None)
+    return u"Quick output options cannot be combined with an image input"_s;
+  // Linux refuses it once it holds the instance lock.
+  if (request.pinDocument && !request.editingImage())
+    return u"Invalid pinned document"_s;
+  return std::nullopt;
 }
 
 /// The request a command line of this version sent. A field missing,
-/// mistyped or unknown is refused, never defaulted, and so is what macOS
-/// cannot do, as resolveCaptureRequest() refuses it on a command line.
+/// mistyped or unknown is refused, never defaulted, and so is a request no
+/// command line makes (refusal()).
 std::expected<CaptureRequest, QString> decodeRequest(const QJsonObject &json) {
   const auto unreadable = [](const QString &field) {
     return std::unexpected(u"OmaCap could not read the request's %1"_s.arg(field));
   };
-  if (const QString unknown =
-          unknownKey(json, {u"filePath"_s, u"clipboard"_s, u"editorWindow"_s, u"quickOutput"_s,
-                            u"captureMode"_s, u"recordPicker"_s, u"handoffToken"_s,
-                            u"handoffMonitor"_s, u"pin"_s, u"pinDocument"_s});
-      !unknown.isEmpty())
-    return unreadable(unknown);
+  if (const auto unknown = unknownKey(
+          json, {u"filePath"_s, u"clipboard"_s, u"editorWindow"_s, u"quickOutput"_s,
+                 u"captureMode"_s, u"recordPicker"_s, u"handoffToken"_s, u"handoffMonitor"_s,
+                 u"handoffDisplay"_s, u"pin"_s, u"pinDocument"_s}))
+    return unreadable(unknown->isEmpty() ? u"unnamed field"_s : *unknown);
   CaptureRequest request;
   QString bad;
   const auto field = [&bad](const QJsonObject &from, const QString &key, auto &out,
@@ -224,10 +269,11 @@ std::expected<CaptureRequest, QString> decodeRequest(const QJsonObject &json) {
   field(json, u"recordPicker"_s, request.recordPicker);
   field(json, u"handoffToken"_s, request.handoffToken);
   field(json, u"handoffMonitor"_s, request.handoffMonitor);
+  field(json, u"handoffDisplay"_s, request.handoffDisplay);
   if (json.contains(u"pin"_s)) {
     const QJsonObject pin = json[u"pin"_s].toObject();
     CaptureRequest::Pin decoded{{}, PinLifetime::Timed};
-    if (!json[u"pin"_s].isObject() || !unknownKey(pin, {u"path"_s, u"lifetime"_s}).isEmpty())
+    if (!json[u"pin"_s].isObject() || unknownKey(pin, {u"path"_s, u"lifetime"_s}))
       bad = u"pin"_s;
     field(pin, u"path"_s, decoded.path);
     field(pin, u"lifetime"_s, decoded.lifetime, PinLifetime::Persistent);
@@ -240,10 +286,8 @@ std::expected<CaptureRequest, QString> decodeRequest(const QJsonObject &json) {
   }
   if (!bad.isEmpty())
     return unreadable(bad);
-  if (!kPlatformRecord && request.recordPicker)
-    return std::unexpected(u"Recording is not available on this platform"_s);
-  if (!kPlatformScrollCapture && request.captureMode == CaptureEditor::CaptureMode::Scroll)
-    return std::unexpected(u"Scroll capture is not available on this platform"_s);
+  if (const auto refused = refusal(request))
+    return std::unexpected(*refused);
   return request;
 }
 
@@ -557,15 +601,18 @@ struct Prepared {
   OperationLog log;
   /// The image's file; empty for a capture or the clipboard.
   QString filePath;
+  /// The pinned document the image edits, held (the lock is shared) before
+  /// the session it replaces is asked to go; null for none.
+  std::shared_ptr<PinSnapshotFile> pinDocument;
   /// A quick capture, copied or saved already: nothing to show.
   bool done = false;
 };
 using Preparation = std::expected<Prepared, CaptureRequestError>;
 
 /// The display under the pointer for `request`: its pixels and windows for
-/// the picker, or, for a quick full-screen copy or save, that output made.
-/// Any thread.
-Preparation captureScreen(const CaptureRequest &request) {
+/// the picker, or, for a quick full-screen copy or save, that output made
+/// unless `cancelled` by then. Any thread.
+Preparation captureScreen(const CaptureRequest &request, const std::atomic<bool> &cancelled) {
   Prepared prepared;
   CaptureData &capture = prepared.capture;
   QString error;
@@ -584,15 +631,27 @@ Preparation captureScreen(const CaptureRequest &request) {
                             ? capture.source
                             : renderCapture(capture, QRectF(QPointF(), capture.previewSize), {},
                                             CaptureLook::plain());
+  // A newer request superseded this one: the clipboard and the screenshots
+  // folder are no longer this capture's to write.
+  if (cancelled.load())
+    return std::unexpected(CaptureRequestError{u"The capture was cancelled"_s, 1});
   if (!quickOutput(output, request.quickOutputMode, error, capture.previewSize))
     return std::unexpected(CaptureRequestError{error, 1});
   prepared.done = true;
   return prepared;
 }
 
-/// The image `request` edits, with the edits its log restores. Any thread.
+/// The image `request` edits, with the edits its log restores and the
+/// pinned document it returns them to. Any thread.
 Preparation loadImage(const CaptureRequest &request) {
   Prepared prepared;
+  // Held here, while the session this replaces is still open: a document
+  // that is gone leaves that session as it is.
+  if (request.pinDocument) {
+    prepared.pinDocument = std::make_shared<PinSnapshotFile>(*request.pinDocument);
+    if (!prepared.pinDocument->isLocked())
+      return std::unexpected(CaptureRequestError{u"Could not retain the pinned document"_s, 1});
+  }
   QString error;
   QImage image;
   if (request.clipboardInput) {
@@ -612,8 +671,50 @@ Preparation loadImage(const CaptureRequest &request) {
           CaptureRequestError{u"Could not restore operation log: %1"_s.arg(error), 1});
   }
   describeFileCapture(prepared.capture, std::move(image), prepared.log);
+  // Both, so the editor finds the very twin of two monitors sharing a name.
   prepared.capture.monitor.name = request.handoffMonitor;
+  prepared.capture.monitor.displayId = request.handoffDisplay;
   return prepared;
+}
+
+/// Whether a handoff's replacement is ready, said once by the GUI thread to
+/// the worker that launched it (installLauncher()).
+struct HandoffAnswer {
+  std::mutex mutex;
+  std::condition_variable said;
+  std::optional<bool> ready;
+
+  void say(bool value) {
+    {
+      const std::scoped_lock lock(mutex);
+      if (ready)
+        return;
+      ready = value;
+    }
+    said.notify_all();
+  }
+
+  /// What was said, or false once `timeout` passes first.
+  bool wait(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex);
+    return said.wait_for(lock, timeout, [this] { return ready.has_value(); }) && *ready;
+  }
+};
+
+/// A Completion that tells `answer` whether the request is under way, and
+/// says no once its last copy goes unheard: a request the host drops without
+/// an outcome, or never routes, leaves no worker waiting.
+Completion answering(std::shared_ptr<HandoffAnswer> answer) {
+  struct Unheard {
+    explicit Unheard(std::shared_ptr<HandoffAnswer> to) : answer(std::move(to)) {}
+    ~Unheard() { answer->say(false); }
+    Unheard(const Unheard &) = delete;
+    Unheard &operator=(const Unheard &) = delete;
+    std::shared_ptr<HandoffAnswer> answer;
+  };
+  return [unheard = std::make_shared<Unheard>(std::move(answer))](const Outcome &outcome) {
+    unheard->answer->say(outcome.has_value());
+  };
 }
 
 /// The resident app. Everything that asks for a capture, an editor or a pin
@@ -634,8 +735,10 @@ public:
   /// A pin opens beside whatever is up, at once. A capture closes the
   /// session that is up or on its way instead of starting, which is how the
   /// hotkey toggles the picker. An image replaces the session once it has
-  /// loaded, so one that cannot be opened leaves the open editor as it is,
-  /// which goes as Escape closes it, keeping its edits.
+  /// loaded and its pinned document is held, so one that cannot be opened
+  /// leaves the open editor as it is, which goes as Escape closes it,
+  /// keeping its edits. A quick capture a newer request supersedes writes
+  /// nothing.
   void route(const CaptureRequest &request, Completion done = {});
 
 protected:
@@ -661,6 +764,8 @@ private:
     Completion done;
     /// Which worker's answer is this request's.
     quint64 serial = 0;
+    /// Set once the request is dropped, so its worker writes no quick output.
+    std::shared_ptr<std::atomic<bool>> cancelled;
     std::optional<Prepared> prepared;
   };
 
@@ -729,8 +834,9 @@ AppHost::~AppHost() {
   for (const int number : {SIGINT, SIGTERM})
     ::signal(number, SIG_DFL);
   quitting_ = true;
-  pending_.reset();
-  replaceDeadline_.stop();
+  // Heard, so a worker waiting on it (a handoff) or writing for it (a quick
+  // capture) lets it go.
+  dropPending(std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
   reaper_.stop();
   // While the application is still up: editors and pins drain their workers
   // as they go, and the overlay hands the keyboard back.
@@ -817,15 +923,24 @@ void AppHost::installLauncher() {
       qWarning().noquote() << request.error().message;
       return false;
     }
+    // W between the editors, from the worker of the editor handing off,
+    // which closes once this returns true: it returns once the replacement
+    // is ready (onPrepared()), so one that cannot open leaves that editor,
+    // and its edits, as they are.
+    const bool handoff = !request->handoffToken.isEmpty() && !QThread::isMainThread();
+    const auto answer = std::make_shared<HandoffAnswer>();
     QObject *application = QCoreApplication::instance();
-    return application &&
-           QMetaObject::invokeMethod(
-               application,
-               [host, request = *std::move(request)] {
-                 if (host)
-                   host->route(request);
-               },
-               Qt::QueuedConnection);
+    Completion done = handoff ? answering(answer) : Completion();
+    if (!application ||
+        !QMetaObject::invokeMethod(
+            application,
+            [host, request = *std::move(request), done = std::move(done)] {
+              if (host)
+                host->route(request, done);
+            },
+            Qt::QueuedConnection))
+      return false;
+    return !handoff || answer->wait(std::chrono::milliseconds(kAnswerMs));
   });
 }
 
@@ -905,7 +1020,7 @@ void AppHost::answer(const QByteArray &line,
     return reply(replyJson(
         1, u"OmaCap %1 is running; quit it from the menu bar to use OmaCap %2"_s.arg(
                QLatin1StringView(OMACAP_VERSION), version.toString())));
-  if (!unknownKey(message, {u"version"_s, u"request"_s}).isEmpty())
+  if (unknownKey(message, {u"version"_s, u"request"_s}))
     return reply(replyJson(2, u"OmaCap could not read the request"_s));
   if (!message.contains(u"request"_s))
     return reply(replyJson(0));
@@ -974,14 +1089,17 @@ void AppHost::prepare(const CaptureRequest &request, Completion done) {
                                                   1}));
   }
   const quint64 serial = ++serial_;
-  pending_ = Pending{.request = request, .done = std::move(done), .serial = serial};
+  const auto cancelled = std::make_shared<std::atomic<bool>>(false);
+  pending_ = Pending{
+      .request = request, .done = std::move(done), .serial = serial, .cancelled = cancelled};
   // Off this thread: ScreenCaptureKit may take seconds, and so may a large
   // image, while the menu bar and the hotkey stay live.
   static_cast<void>(
-      QtConcurrent::run(request.editingImage() ? &loadImage : &captureScreen, request)
-          .then(this, [this, serial](Preparation preparation) {
-            onPrepared(serial, std::move(preparation));
-          }));
+      QtConcurrent::run([request, cancelled] {
+        return request.editingImage() ? loadImage(request) : captureScreen(request, *cancelled);
+      }).then(this, [this, serial](Preparation preparation) {
+        onPrepared(serial, std::move(preparation));
+      }));
 }
 
 void AppHost::onPrepared(quint64 serial, Preparation preparation) {
@@ -993,6 +1111,10 @@ void AppHost::onPrepared(quint64 serial, Preparation preparation) {
   if (preparation->done)
     return dropPending({});
   pending_->prepared = *std::move(preparation);
+  // W between the editors: the editor handing off is the session this
+  // replaces, and closes itself once it hears its replacement is ready.
+  if (!pending_->request.handoffToken.isEmpty())
+    complete(std::exchange(pending_->done, {}), {});
   if (!session_.editor)
     return presentPending();
   // Up once the open session has gone (endSession()), its edits kept.
@@ -1022,8 +1144,10 @@ void AppHost::supersede() {
 
 void AppHost::dropPending(const Outcome &outcome) {
   replaceDeadline_.stop();
-  if (const auto pending = std::exchange(pending_, std::nullopt))
+  if (const auto pending = std::exchange(pending_, std::nullopt)) {
+    pending->cancelled->store(true);
     complete(pending->done, outcome);
+  }
 }
 
 Outcome AppHost::openPicker(const CaptureRequest &request, CaptureData capture) {
@@ -1036,14 +1160,7 @@ Outcome AppHost::openPicker(const CaptureRequest &request, CaptureData capture) 
 }
 
 Outcome AppHost::openEditor(const CaptureRequest &request, Prepared prepared) {
-  // Taken now, not when asked: until the session it replaces has gone, the
-  // document may be that session's to write back to. The lock is shared.
-  std::shared_ptr<PinSnapshotFile> pinDocument;
-  if (request.pinDocument) {
-    pinDocument = std::make_shared<PinSnapshotFile>(*request.pinDocument);
-    if (!pinDocument->isLocked())
-      return fail(u"Could not retain the pinned document"_s);
-  }
+  const std::shared_ptr<PinSnapshotFile> pinDocument = std::move(prepared.pinDocument);
   const QString filePath = prepared.filePath;
   qInfo().noquote() << u"Opened %1 for annotation (%2x%3)"_s
                            .arg(filePath.isEmpty() ? u"clipboard image"_s : filePath)

@@ -125,5 +125,7 @@ resolveCaptureRequest(const QCommandLineParser &parser) {
     request.pinDocument = parser.value(QStringLiteral("pin-document"));
   request.handoffToken = parser.value(QStringLiteral("handoff-token"));
   request.handoffMonitor = parser.value(QStringLiteral("handoff-monitor"));
+  // Unreadable is unknown: the monitor is then found by name.
+  request.handoffDisplay = parser.value(QStringLiteral("handoff-display")).toUInt();
   return request;
 }

@@ -136,6 +136,11 @@ void configureCaptureCommandLine(QCommandLineParser &parser, bool beforeQt) {
                                      QStringLiteral("name"));
   handoffMonitor.setFlags(QCommandLineOption::HiddenFromHelp);
   parser.addOption(handoffMonitor);
+  // Which of twin monitors sharing that name (macOS); never sent on Linux.
+  QCommandLineOption handoffDisplay(QStringLiteral("handoff-display"), QString(),
+                                    QStringLiteral("id"));
+  handoffDisplay.setFlags(QCommandLineOption::HiddenFromHelp);
+  parser.addOption(handoffDisplay);
   QCommandLineOption handoffToken(QStringLiteral("handoff-token"), QString(),
                                   QStringLiteral("token"));
   handoffToken.setFlags(QCommandLineOption::HiddenFromHelp);

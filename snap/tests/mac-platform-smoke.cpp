@@ -595,6 +595,46 @@ bool checkClipboard(QString &error) {
                   .arg(failure);
       return false;
     }
+
+    // A 16-bit PNG decodes to 8 bytes a pixel: a 512 px square (2 MiB) is
+    // refused by whichever decoder reads it, though at 4 bytes a pixel it
+    // would fit exactly; a 256 px one (512 KiB) still pastes.
+    const auto deepPng = [](int side) {
+      QImage deep(side, side, QImage::Format_RGBA64);
+      deep.fill(QColor(30, 140, 90));
+      QByteArray bytes;
+      QBuffer buffer(&bytes);
+      if (!buffer.open(QIODevice::WriteOnly) || !deep.save(&buffer, "PNG"))
+        return std::pair{deep, QByteArray()};
+      return std::pair{deep, bytes};
+    };
+    for (const auto &[side, fits] : {std::pair{512, false}, std::pair{256, true}}) {
+      const auto [deep, bytes] = deepPng(side);
+      QBuffer written;
+      written.setData(bytes);
+      if (bytes.isEmpty() || !written.open(QIODevice::ReadOnly) ||
+          QImageReader(&written).imageFormat() != QImage::Format_RGBA64) {
+        error = QStringLiteral("Could not encode the %1 px 16-bit PNG fixture").arg(side);
+        return false;
+      }
+      send<long>(board, "clearContents");
+      if (!put(bytes, QStringLiteral("public.png"))) {
+        error = QStringLiteral("Could not put the 16-bit PNG on the private pasteboard");
+        return false;
+      }
+      const auto [pasted, failure] = paste();
+      const bool refused =
+          pasted.isNull() && failure == QStringLiteral("Clipboard image could not be decoded");
+      if (fits ? !samePixels(pasted, deep) : !refused) {
+        error = QStringLiteral("Under a 1 MiB limit, a %1 px 16-bit PNG %2 (%3x%4): %5")
+                    .arg(side)
+                    .arg(fits ? QStringLiteral("did not paste") : QStringLiteral("was decoded"))
+                    .arg(pasted.width())
+                    .arg(pasted.height())
+                    .arg(failure);
+        return false;
+      }
+    }
   }
 
   // OmaCap.app turns Qt's own limit off (0) for the tall images it opens;

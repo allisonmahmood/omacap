@@ -34,6 +34,9 @@ struct CaptureRequest {
   std::optional<QString> pinDocument;
   QString handoffToken;
   QString handoffMonitor;
+  /// MonitorInfo::displayId of the handoff monitor, which tells twins of
+  /// that name apart; 0 for unknown (always on Linux).
+  quint32 handoffDisplay = 0;
 
   [[nodiscard]] bool editingImage() const {
     return clipboardInput || !filePath.isEmpty();
