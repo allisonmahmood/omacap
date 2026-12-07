@@ -1,0 +1,53 @@
+name: macOS
+
+# Not required: OmaCap.app is the screenshot side alone. Runs for changes that reach it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "macos/**"
+      - "snap/**"
+      - "src/record-request.*"
+      - "CMakeLists.txt"
+      - "VERSION"
+      - "scripts/macos/**"
+      - ".github/workflows/macos.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Build, test and package OmaCap.app
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      QT_VERSION: 6.12.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install official Qt and Ninja
+        # Official Qt, never Homebrew's: Homebrew Qt links Homebrew's ICU and glib.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet aqtinstall==3.3.0 ninja==1.13.0
+          "$RUNNER_TEMP/tools/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 \
+            --archives qtbase --outputdir "$RUNNER_TEMP/Qt"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "OMACAP_QT_DIR=$RUNNER_TEMP/Qt/$QT_VERSION/macos" >> "$GITHUB_ENV"
+      - name: Build, test, package and verify
+        # The runner has no signing identity, so the app is signed ad hoc.
+        run: ./scripts/macos/package.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: omacap-macos-arm64
+          if-no-files-found: error
+          path: |
+            dist/OmaCap-*-arm64.dmg
+            dist/OmaCap-*-arm64.dmg.sha256

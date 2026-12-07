@@ -25,7 +25,8 @@ Match the change to its row and run the proof before calling it done. CI runs th
 | `packaging/`, `CMakeLists.txt`, a new dependency | CI's fresh-container install. A dependency missing from `PKGBUILD.in` only shows there. |
 | `snap/`, the picker, the screenshot editor | `build/snap/omasnap-smoke`. Desktop if the picker's pointer, monitor or layer-surface handling changed: `tests/picker-nested.sh` runs it on two monitors in the nested Hyprland. The picker on a real session is checked by hand. |
 | `qml/`, the video editor | Tests: the preview is compared with the export. |
-| `macos/`, `snap/src/platform/macos/` | On a Mac: `ctest --test-dir build` (`omacap-mac-tests`, offscreen, kept out of `~/Library`) and `QT_QPA_PLATFORM=offscreen OmaCap.app/Contents/MacOS/OmaCap --self-check out.png`, which renders through the bundle and checks the PNG it writes. Shared `snap/` changes need this too. |
+| `macos/`, `snap/src/platform/macos/` | On a Mac: `scripts/macos/build.sh`, which runs `omacap-mac-tests` offscreen and out of `~/Library`. Shared `snap/` changes need this too. Live proof if the menu bar, the overlay or capture changed; see [On a Mac](#on-a-mac). |
+| `scripts/macos/`, what `OmaCap.app` links or bundles | On a Mac: `scripts/macos/package.sh`, which fails unless `verify-bundle.sh` passes on the bundle it makes. The macOS workflow runs it too. |
 | A release | `./scripts/verify-release.sh --publish VERSION`, see [Releasing](releasing.md). Never publish a draft that hasn't passed it. |
 
 ## The proof bar
@@ -41,6 +42,43 @@ Match the change to its row and run the proof before calling it done. CI runs th
 - Record and drive overlays in the nested Hyprland (`scripts/nested-hyprland.sh`, `scripts/nested-portal.sh`), never on the live session. `verify-desktop.sh` does this for you and stops the nested compositor when it ends.
 - After stopping it, `hyprctl instances` lists one instance. A leftover one keeps rendering on a hidden workspace.
 - The camera and microphone are the user's. Turn them on only when asked.
+
+## On a Mac
+
+`OmaCap.app` is the screenshot side alone, for Apple silicon on macOS 15 or later. It builds against official Qt for macOS (aqtinstall), never Homebrew's: Homebrew Qt links Homebrew's ICU and glib, which no other Mac has, and `build.sh` refuses it.
+
+| Run | Proves |
+| --- | --- |
+| `scripts/macos/build.sh` | `OmaCap.app` and `omacap-mac-tests` build into `build-macos/` for arm64 and macOS 15, and the tests pass. Qt comes from `$OMACAP_QT_DIR`, `$CMAKE_PREFIX_PATH`, or the newest `~/omacap-deps/Qt/*/macos`. |
+| `scripts/macos/package.sh` | The same, then `dist/OmaCap.app`: Qt deployed, unused plugins (TLS, network information, SQL) removed, thinned to arm64, signed inside-out, passed through `verify-bundle.sh`. Then `dist/OmaCap-VERSION-arm64.dmg`, mounted to check its copy keeps the signature. Prints both sizes and the image's SHA-256. `--no-build` packages the existing build. |
+| `scripts/macos/verify-bundle.sh APP` | The five checks below, on any `OmaCap.app`. Exits 1 if one fails. |
+
+`verify-bundle.sh` checks that:
+
+1. Every library and rpath in every Mach-O resolves inside the bundle or to `/System` and `/usr/lib`, so nothing comes from Homebrew, `/usr/local`, a home directory or a build.
+2. Every Mach-O is arm64 only, for macOS 15.0 or earlier (`lipo`, `vtool`).
+3. `codesign --verify --deep --strict` passes.
+4. `--self-check` renders a styled screenshot offscreen through the bundle's Qt and fonts and checks the PNG it writes, in a clean environment and private state directories, while `DYLD_PRINT_LIBRARIES` shows nothing loaded from outside the bundle, `/System` and `/usr/lib`. The bundled offscreen plugin must be in that list: a hardened runtime silences dyld's printing, and an empty list proves nothing.
+5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`.
+
+The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `snap/`, `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
+
+### Headless proof and live proof
+
+Everything above runs headless, on the offscreen platform plugin: it proves the bundle loads only itself and the system, and renders. It cannot see what needs the window server and a person: the menu bar item, the overlay and editor on the Cocoa plugin, ScreenCaptureKit, and the Screen Recording permission (TCC). A Mac reached over SSH, or a CI runner, cannot give that proof, because TCC asks someone at the screen. For a change that touches those, someone at the Mac:
+
+1. Opens the image, drags OmaCap to Applications, and opens it from there.
+2. Grants Screen Recording in System Settings, Privacy & Security, then quits and reopens OmaCap.
+3. Takes a region screenshot from the menu bar, annotates it, copies it and saves it, and opens the saved file.
+
+### Signing and moving the app
+
+- macOS remembers Screen Recording by the app's designated requirement. Signed with a certificate, that is the certificate, which every build shares, so the grant survives rebuilds. Signed ad hoc, it is the build's hash, so every rebuild is a new app to TCC and has to be granted again.
+- `package.sh` signs with `$OMACAP_CODESIGN_IDENTITY`; else with a self-signed "OmaCap Local Signing" identity (Keychain Access, Certificate Assistant, Create a Certificate, type Code Signing) if a keychain has one; else ad hoc, with a warning. `$OMACAP_SIGN_KEYCHAIN` names a keychain outside the search list. Unlock it in each SSH session first, or `codesign` fails with `errSecInternalComponent`.
+- Local signing uses no hardened runtime: the signature verifies and the designated requirement holds without it. A Developer ID build for other people's Macs needs the hardened runtime and notarization, which `package.sh` does not do yet.
+- The disk image keeps the frameworks' symlinks and the signature. A zip made without `ditto -c -k --keepParent` or `zip -y` follows the symlinks and breaks the signature.
+- A self-signed or ad-hoc app that arrives by browser download or AirDrop is quarantined, and Gatekeeper refuses to open it. On your own Mac, run `xattr -dr com.apple.quarantine /Applications/OmaCap.app` or choose Open Anyway in Privacy & Security. Only Developer ID and notarization open it without that elsewhere.
+- macOS's `/bin/bash` is 3.2. `scripts/macos/` runs on it: no `mapfile`, no associative arrays, and no `"${array[@]}"` of an empty array under `set -u`.
 
 ## Gotchas no config confesses
 
