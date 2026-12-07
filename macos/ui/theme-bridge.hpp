@@ -9,7 +9,8 @@
 /// this instead. GUI thread, once, after the QApplication exists; it stops
 /// with the QApplication. Where OmaCap's theme directory is not this user's
 /// own private one (a link, another user's) it writes and follows nothing,
-/// and the chrome keeps its built-in colours.
+/// and the chrome keeps its built-in colours; where it stops being so while
+/// OmaCap runs, the bridge ends and the chrome returns to them.
 void startMacThemeBridge();
 
 /// `color`, opaque and moved away from `surface` until the two stand `least`

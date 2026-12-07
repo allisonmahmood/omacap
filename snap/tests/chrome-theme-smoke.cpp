@@ -32,10 +32,10 @@ bool writeFile(const QString &path, const QByteArray &text) {
          file.commit();
 }
 
-bool waitFor(const std::function<bool()> &ready) {
+bool waitFor(const std::function<bool()> &ready, int ms = 3000) {
   QElapsedTimer timer;
   timer.start();
-  while (!ready() && timer.elapsed() < 3000)
+  while (!ready() && timer.elapsed() < ms)
     QTest::qWait(10);
   return ready();
 }
@@ -318,6 +318,21 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
       !writeFile(colors, dark) ||
       !waitFor([&] { return chromeTheme() == simple; })) {
     error = QStringLiteral("Missing/recreated theme files did not recover");
+    return false;
+  }
+  // A theme directory that can no longer be trusted: the chrome is back on
+  // its built-in colours at once, and nothing written there reaches it.
+  const QString builtIn = ChromeTheme().tooltipStyleSheet() +
+                          ChromeTheme().fileDialogStyleSheet();
+  resetChromeTheme();
+  const bool reset =
+      chromeTheme() == ChromeTheme() && qApp->styleSheet() == builtIn;
+  if (!reset || !writeFile(colors, light) ||
+      waitFor([] { return chromeTheme() != ChromeTheme(); }, 400) ||
+      qApp->styleSheet() != builtIn) {
+    error = reset ? QStringLiteral("A reset theme still followed its directory")
+                  : QStringLiteral(
+                        "Resetting the theme left its palette on the chrome");
     return false;
   }
   editor.close();

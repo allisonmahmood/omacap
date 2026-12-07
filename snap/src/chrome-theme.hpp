@@ -70,6 +70,11 @@ struct ChromeTheme {
 /// An explicit directory also allows isolated theme integration tests. An
 /// empty one is no theme: the built-in colours, nothing read or watched.
 void initializeChromeTheme(const QString &directory = chromeThemeDirectory());
+/// Ends initializeChromeTheme(): the directory is no longer read or watched,
+/// and the chrome, open windows included, is back on its built-in colours.
+/// For a theme directory that can no longer be trusted (macOS's theme
+/// bridge). GUI thread.
+void resetChromeTheme();
 
 class ChromeThemeWatcher final : public QObject {
   Q_OBJECT

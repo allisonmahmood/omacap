@@ -4,11 +4,14 @@
  *  reads and watches it as it does an Omarchy theme, so a rewrite here
  *  repaints every open window. A theme directory that is not this user's
  *  own private one gets nothing written into it, and the chrome keeps its
- *  built-in colours. Off Cocoa (the offscreen platform, as in the checks)
- *  there is no system to follow and the dark palette is written once. */
+ *  built-in colours; one that stops being so while OmaCap runs ends the
+ *  bridge and puts the chrome back on them. The directory is found and
+ *  written through descriptors, never by its path a second time, so a name
+ *  replaced between the check and the write changes nothing. Off Cocoa (the
+ *  offscreen platform, as in the checks) there is no system to follow and
+ *  the dark palette is written once. */
 #include "theme-bridge.hpp"
 
-#include "capture.hpp"
 #include "chrome-theme.hpp"
 #include "platform-traits.hpp"
 
@@ -30,6 +33,7 @@
 #include <utility>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #import <AppKit/AppKit.h>
@@ -168,41 +172,99 @@ Appearance systemAppearance() {
                                  static_cast<float>(accent.blueComponent))};
 }
 
-/// OmaCap's theme directory, made if it is not there; empty, with the reason
-/// logged, when there is none to trust. Private from OmaCap's own directory
-/// down, as the runtime directory is: ensurePrivateDirectory() refuses a
-/// link, or another user's directory, only at the last name, and one at
-/// `omacap` would put the theme wherever it points.
-QString privateThemeDirectory() {
+/// The names of OmaCap's own directory under the state root, and of the theme
+/// directory in it.
+constexpr char kStateName[] = "omacap";
+constexpr char kThemeName[] = "theme";
+
+/// An open directory, closed when it goes.
+class Descriptor {
+public:
+  explicit Descriptor(int fd = -1) : fd_(fd) {}
+  Descriptor(Descriptor &&other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+  Descriptor &operator=(Descriptor &&other) noexcept {
+    std::swap(fd_, other.fd_);
+    return *this;
+  }
+  ~Descriptor() {
+    if (fd_ >= 0)
+      ::close(fd_);
+  }
+  explicit operator bool() const { return fd_ >= 0; }
+  [[nodiscard]] int get() const { return fd_; }
+
+private:
+  int fd_;
+};
+
+/// The path chrome-theme.cpp reads and watches; empty with no state root.
+QString themeDirectoryPath() {
+  const QString root = platformStateRoot();
+  if (root.isEmpty())
+    return {};
+  return QDir(root).filePath(QLatin1StringView(kStateName) + QLatin1Char('/') +
+                             QLatin1StringView(kThemeName));
+}
+
+/// `name` in `parent` as a private directory of this user's own, made if it
+/// is not there; closed when it is a link, not a directory, another user's,
+/// or cannot be made 0700. Looked up from the open parent, so what is checked
+/// is the directory the descriptor holds, whatever its name comes to mean.
+Descriptor openPrivateChild(const Descriptor &parent, const char *name) {
+  constexpr int kFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+  Descriptor child(::openat(parent.get(), name, kFlags));
+  // Made by another OmaCap in between is as good as made here.
+  if (!child && errno == ENOENT &&
+      (::mkdirat(parent.get(), name, S_IRWXU) == 0 || errno == EEXIST))
+    child = Descriptor(::openat(parent.get(), name, kFlags));
+  struct stat info {};
+  if (!child || ::fstat(child.get(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+      info.st_uid != ::geteuid() || ::fchmod(child.get(), S_IRWXU) != 0)
+    return Descriptor();
+  return child;
+}
+
+/// OmaCap's theme directory, made if it is not there and held open; closed,
+/// with the reason logged, when there is none to trust. Private from OmaCap's
+/// own directory down, as the runtime directory is, each step taken from the
+/// descriptor before it: a link at `omacap` or `theme`, or another user's
+/// directory there, is refused, and one put there after this returns is not
+/// the directory the caller holds.
+Descriptor openValidatedThemeDir() {
   const QString root = platformStateRoot();
   if (root.isEmpty()) {
     qWarning("No state directory for OmaCap's theme");
-    return {};
+    return Descriptor();
   }
-  const QString state = QDir(root).filePath(QStringLiteral("omacap"));
-  const QString directory = QDir(state).filePath(QStringLiteral("theme"));
-  if (ensurePrivateDirectory(state) && ensurePrivateDirectory(directory))
-    return directory;
-  qWarning("OmaCap's theme directory %s is not a private directory of this user's own",
-           qUtf8Printable(directory));
-  return {};
+  // The state root is the user's own Application Support (or the checks'
+  // stand-in), trusted as every other file OmaCap keeps there trusts it.
+  QDir().mkpath(root);
+  const Descriptor base(
+      ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  Descriptor state = base ? openPrivateChild(base, kStateName) : Descriptor();
+  Descriptor theme = state ? openPrivateChild(state, kThemeName) : Descriptor();
+  if (!theme)
+    qWarning("OmaCap's theme directory %s is not a private directory of this user's own",
+             qUtf8Printable(themeDirectoryPath()));
+  return theme;
 }
 
-/// Replaces `directory`/colors.toml with `bytes` in one step, so the watcher
-/// never reads half a file. Nothing is followed: the directory must be a
-/// directory, the temporary file is made new, and the rename replaces a link
-/// left at the name rather than writing through it.
-bool writeThemeFile(const QString &directory, const QByteArray &bytes) {
-  const int folder = ::open(QFile::encodeName(directory).constData(),
-                            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (folder < 0)
+/// Replaces colors.toml in `folder` with `bytes` in one step, so the watcher
+/// never reads half a file. `folder` is the directory openValidatedThemeDir()
+/// checked, still open: the temporary file is made new in it and renamed in
+/// it, with no path looked up again, and the rename replaces a link left at
+/// the name rather than writing through it.
+bool writeThemeFile(const Descriptor &folder, const QByteArray &bytes) {
+  if (!folder)
     return false;
   // A name no other write has: two OmaCaps sharing a state directory would
   // otherwise unlink, or rename into place, each other's unfinished file.
   // Made new and 0600, or not at all.
   char temporary[] = ".colors.toml.XXXXXX";
-  const int file = ::mkostempsat_np(folder, temporary, 0, O_CLOEXEC);
-  bool written = file >= 0;
+  const int file = ::mkostempsat_np(folder.get(), temporary, 0, O_CLOEXEC);
+  if (file < 0)
+    return false;
+  bool written = true;
   for (qsizetype done = 0; written && done < bytes.size();) {
     const ssize_t count = ::write(file, bytes.constData() + done, size_t(bytes.size() - done));
     if (count < 0 && errno == EINTR)
@@ -210,13 +272,10 @@ bool writeThemeFile(const QString &directory, const QByteArray &bytes) {
     written = count > 0;
     done += std::max<ssize_t>(count, 0);
   }
-  if (file >= 0) {
-    written = ::close(file) == 0 && written;
-    written = written && ::renameat(folder, temporary, folder, "colors.toml") == 0;
-    if (!written)
-      ::unlinkat(folder, temporary, 0);
-  }
-  ::close(folder);
+  written = ::close(file) == 0 && written;
+  written = written && ::renameat(folder.get(), temporary, folder.get(), "colors.toml") == 0;
+  if (!written)
+    ::unlinkat(folder.get(), temporary, 0);
   return written;
 }
 
@@ -297,11 +356,12 @@ namespace {
 /// ends.
 class ThemeBridge final : public QObject {
 public:
-  ThemeBridge() : QObject(qApp) {
+  /// Writes the first palette into `folder`, the theme directory just checked.
+  explicit ThemeBridge(const Descriptor &folder) : QObject(qApp) {
     settle_.setSingleShot(true);
     settle_.setInterval(kSettleMs);
-    QObject::connect(&settle_, &QTimer::timeout, this, [this] { write(); });
-    write();
+    QObject::connect(&settle_, &QTimer::timeout, this, [this] { follow(); });
+    write(folder, systemAppearance());
     if (!onCocoa() || !NSApp)
       return;
     observer_ = [[OmaCapThemeObserver alloc] initWithChange:[this] { settle_.start(); }];
@@ -317,20 +377,37 @@ private:
     observer_ = nil;
   }
 
-  /// Writes the palette for the system as it is now, unless that is what
-  /// the file already holds.
-  void write() {
+  /// Writes the palette for the system as it is now, unless that is what the
+  /// file already holds.
+  void follow() {
     const Appearance appearance = systemAppearance();
     if (written_ && appearance == shown_)
       return;
     // Asked before every write, not only the first: the directory may have
-    // been removed or replaced since, and nothing goes into one that is not
-    // OmaCap's own.
-    const QString directory = privateThemeDirectory();
-    written_ = !directory.isEmpty() && writeThemeFile(directory, themeToml(appearance));
+    // been removed or replaced since.
+    const Descriptor folder = openValidatedThemeDir();
+    if (!folder) {
+      close();
+      return;
+    }
+    write(folder, appearance);
+  }
+
+  void write(const Descriptor &folder, const Appearance &appearance) {
+    written_ = writeThemeFile(folder, themeToml(appearance));
     shown_ = appearance;
     if (!written_)
       qWarning("Could not write OmaCap's theme");
+  }
+
+  /// The theme directory is no longer OmaCap's own: what is at its path now
+  /// is someone else's to fill. For good, then, nothing is written or heard,
+  /// the chrome stops reading and watching the path, and it goes back to its
+  /// built-in colours.
+  void close() {
+    stop();
+    resetChromeTheme();
+    deleteLater();
   }
 
   QTimer settle_;
@@ -362,14 +439,14 @@ QColor readableOn(QColor color, const QColor &surface, qreal least) {
 }
 
 void startMacThemeBridge() {
-  const QString directory = privateThemeDirectory();
-  if (directory.isEmpty()) {
+  const Descriptor folder = openValidatedThemeDir();
+  if (!folder) {
     // Closed: no file written, no notification heard, no directory read or
     // watched. The chrome's built-in colours.
     initializeChromeTheme({});
     return;
   }
   // The file first, so the chrome's first read finds the palette.
-  new ThemeBridge;
-  initializeChromeTheme(directory);
+  new ThemeBridge(folder);
+  initializeChromeTheme(themeDirectoryPath());
 }

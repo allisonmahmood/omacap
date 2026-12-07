@@ -12,6 +12,7 @@
 #include "chrome-theme.hpp"
 #include "overlay-chrome.hpp"
 #include "screen-permission.hpp"
+#include "theme-bridge.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractTextDocumentLayout>
@@ -251,7 +252,9 @@ protected:
         painter.setPen(Qt::NoPen);
         painter.setBrush(chromeAlpha(theme.accent, 46));
         painter.drawEllipse(numbers_[index]);
-        painter.setPen(theme.accent);
+        // Text, so 4.5 to 1 against the panel: an accent that passes as a
+        // mark may not.
+        painter.setPen(readableOn(theme.accent, theme.surface, 4.5));
         painter.drawText(numbers_[index], Qt::AlignCenter, QString::number(index + 1));
       }
     }
