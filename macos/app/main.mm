@@ -4,9 +4,9 @@
 
 #include "capture-request.hpp"
 #include "capture.hpp"
-#include "chrome-theme.hpp"
 #include "cli-path.hpp"
 #include "overlay-chrome.hpp"
+#include "theme-bridge.hpp"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     return runSelfCheck(parser.value(selfCheck));
   // After parsing: --help and --version exit() at once, which must not race
   // the theme loader's worker thread.
-  initializeChromeTheme();
+  startMacThemeBridge();
 
   const auto request = resolveCaptureRequest(parser);
   if (!request) {

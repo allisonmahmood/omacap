@@ -1,5 +1,6 @@
-/** @fileoverview macOS's own platform checks: where OmaCap's files go, how
- *  key hints read, and what the command line refuses. */
+/** @fileoverview macOS's own platform checks: where OmaCap's files go and
+ *  that the runtime directory fails closed, how key hints read (and that
+ *  what they interpolate does not), and what the command line refuses. */
 #pragma once
 
 #include <QString>

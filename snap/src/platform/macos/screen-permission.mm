@@ -1,6 +1,10 @@
 /** @fileoverview screen-permission.hpp. Stub until capture lands (T5). */
 #include "screen-permission.hpp"
 
-bool screenCaptureAllowed() { return false; }
+bool hasScreenCapturePermission() { return false; }
 
-void requestScreenCapture() {}
+void requestScreenCapturePermission() {}
+
+void openScreenCaptureSettings() {}
+
+void prewarmScreenCapture() {}

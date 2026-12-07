@@ -3,5 +3,7 @@
 #pragma once
 
 /// Themes the chrome after the system appearance, now and as it changes.
-/// GUI thread, after the QApplication exists.
-void followSystemAppearance();
+/// Owns the process's one initializeChromeTheme() call, so the app calls
+/// this instead. GUI thread, once, after the QApplication exists; it stops
+/// with the QApplication.
+void startMacThemeBridge();

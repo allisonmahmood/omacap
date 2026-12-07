@@ -16,6 +16,14 @@ resolveCaptureRequest(const QCommandLineParser &parser) {
   const auto refuse = [](QString message, int exitCode = 2) {
     return std::unexpected(CaptureRequestError{std::move(message), exitCode});
   };
+  // What the platform cannot do is refused before anything else, so no path
+  // (a pin included) quietly drops the option. The positional scroll target
+  // is refused once positionals resolve, below.
+  if (!kPlatformRecord && parser.isSet(QStringLiteral("record-picker")))
+    return refuse(QStringLiteral("Recording is not available on this platform"));
+  if (!kPlatformScrollCapture && parser.isSet(QStringLiteral("scroll")))
+    return refuse(QStringLiteral("Scroll capture is not available on this platform"));
+
   CaptureRequest request;
   request.filePath = parser.value(QStringLiteral("file"));
   request.clipboardInput = parser.isSet(QStringLiteral("clipboard"));
@@ -102,8 +110,6 @@ resolveCaptureRequest(const QCommandLineParser &parser) {
     return refuse(QStringLiteral("Scroll capture is not available on this platform"));
   // Record mode picks an area for the video process; it captures nothing.
   request.recordPicker = parser.isSet(QStringLiteral("record-picker"));
-  if (!kPlatformRecord && request.recordPicker)
-    return refuse(QStringLiteral("Recording is not available on this platform"));
   if (request.recordPicker &&
       (request.editingImage() || requestedModes > 0 ||
        request.quickOutputMode != QuickOutputMode::None))

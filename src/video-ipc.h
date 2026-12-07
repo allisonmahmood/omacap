@@ -30,7 +30,8 @@ class QLocalServer;
 // command's connection without a reply; the caller then starts a video process of its own.
 
 // Per-session runtime directory for OmaCap's sockets, locks and markers (0700).
-// $OMACAP_RUNTIME_DIR overrides it, so tests never meet a running OmaCap.
+// $OMACAP_RUNTIME_DIR overrides it, so tests never meet a running OmaCap. On macOS it is
+// empty when the directory cannot be made private (a symlink, someone else's).
 QString omacapRuntimeDir();
 QString videoOwnerSocketPath();
 // Exists from the moment a recording is requested until its capture worker has exited, and

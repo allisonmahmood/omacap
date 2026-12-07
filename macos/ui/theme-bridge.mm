@@ -2,4 +2,6 @@
  *  the chrome keeps its built-in theme. */
 #include "theme-bridge.hpp"
 
-void followSystemAppearance() {}
+#include "chrome-theme.hpp"
+
+void startMacThemeBridge() { initializeChromeTheme(); }

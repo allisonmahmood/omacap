@@ -807,6 +807,9 @@ private:
   void runOcr(const QRectF &localSelection = {});
   void dismissOcrOverlay();
   void paintOcrOverlay(QPainter &painter, const QRectF &image, qreal scale);
+  /// Shows `status` in the status pill verbatim. A key hint goes through
+  /// platformKeyText() as a literal, before .arg(), so the file names, window
+  /// titles and errors interpolated into it stay as they are.
   void setStatus(QString status);
   /** Default-layer annotations as the edit view shows them right now. */
   struct LiveLayers {

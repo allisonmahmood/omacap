@@ -6,6 +6,7 @@
 #include "chrome-theme.hpp"
 #include "icons.hpp"
 #include "overlay-chrome.hpp"
+#include "platform-traits.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -362,7 +363,8 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
       lookPopover_ == LookPopover::Backdrop
           ? std::pair{QStringLiteral("Backdrop"), QStringLiteral("B cycles")}
       : lookPopover_ == LookPopover::Frame
-          ? std::pair{QStringLiteral("Frame"), QStringLiteral("Shift+B shadow")}
+          ? std::pair{QStringLiteral("Frame"),
+                      platformKeyText(QStringLiteral("Shift+B shadow"))}
           : std::pair{QStringLiteral("Glass"), QStringLiteral("window opacity")};
   painter.setFont(chromeFont(11, true));
   painter.setPen(theme.foreground);

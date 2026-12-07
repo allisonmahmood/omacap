@@ -435,15 +435,18 @@ bool removeEditorHandoff(const QString &path, const QString &token);
 [[nodiscard]] bool saveTemporarySnapshot(const QImage &image, QString path,
                                          QString &error);
 [[nodiscard]] QString recognizeText(const QImage &image, QString &error);
-/** Builds the omarchy-notification-send argv: the summary "OmaCap" and the
- *  message as the body. With an image, the click command follows --exec as
- *  separate words (program, then file URL) and nothing else comes after it,
- *  since --exec consumes the rest of the line unparsed. */
+/** What a capture notification hands the desktop. Linux: the
+ *  omarchy-notification-send argv, the summary "OmaCap" and the message as
+ *  the body; with an image, the click command follows --exec as separate
+ *  words (program, then file URL) and nothing else comes after it, since
+ *  --exec consumes the rest of the line unparsed. macOS: the toast's message,
+ *  then the image a click opens. */
 [[nodiscard]] QStringList
 captureNotificationArguments(const QString &message,
                              const QString &imagePath = {});
-/** Notifies the desktop and lists the notification in OmaCap's notifications
- *  file, so a recording that starts soon after can take it down; while OmaCap
- *  records, logs the message instead. Never waits for either. */
+/** Tells the user: a desktop notification on Linux, a toast on macOS. Linux
+ *  also lists it in OmaCap's notifications file, so a recording that starts
+ *  soon after can take it down, and while OmaCap records logs the message
+ *  instead. Never waits. Any thread. */
 void sendCaptureNotification(const QString &message,
                              const QString &imagePath = {});

@@ -7,8 +7,9 @@
 
 #include <functional>
 
-/// Runs a command line in OmaCap.app. Called on any thread; it must move the
-/// work to the GUI thread itself.
+/// Runs a command line in OmaCap.app: true once it is on its way. Called on
+/// any thread; it must move the work to the GUI thread itself.
 using OmacapLauncher = std::function<bool(const QStringList &arguments)>;
-/// Installed once by the app at startup; launchOmacap() fails until then.
+/// Installs the app's launcher, replacing any earlier one; launchOmacap()
+/// fails until one is installed. Any thread.
 void setOmacapLauncher(OmacapLauncher launcher);

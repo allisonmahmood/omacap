@@ -5,6 +5,7 @@
 
 #include "capture.hpp"
 #include "editor.hpp"
+#include "host-hooks.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
 #include "overlay-surface.hpp"
@@ -16,6 +17,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QPainter>
+#include <QProcess>
 #include <QScreen>
 #include <QTextStream>
 #include <QUrl>
@@ -174,6 +176,14 @@ QImage selfCheckSource() {
 } // namespace
 
 int runCaptureRequest(const CaptureRequest &request) {
+  // What shared code launches (a saved preview, a pin, the editor from a
+  // pin) runs in another OmaCap, as on Linux, until the in-process launcher
+  // (T7) replaces this. Read here: Qt empties the path at teardown, and pin
+  // workers may still launch then.
+  setOmacapLauncher(
+      [program = QCoreApplication::applicationFilePath()](const QStringList &arguments) {
+        return !program.isEmpty() && QProcess::startDetached(program, arguments);
+      });
   if (request.pin)
     return runPinnedCapture(request.pin->path, request.pin->lifetime);
   if (request.editingImage())

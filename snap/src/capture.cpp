@@ -266,8 +266,11 @@ bool ensurePrivateDirectory(const QString &path) {
 QString secureRuntimeDirectory() {
   // OmaCap's runtime directory also holds the video process's socket, lock
   // and recording marker; screenshot working files stay in their own corner.
-  const QString runtime =
-      QDir(omacapRuntimeDir()).filePath(QStringLiteral("snap"));
+  // An empty root (macOS refuses an unsafe one) must not become "./snap".
+  const QString root = omacapRuntimeDir();
+  if (root.isEmpty())
+    return {};
+  const QString runtime = QDir(root).filePath(QStringLiteral("snap"));
   return ensurePrivateDirectory(runtime) ? QDir::cleanPath(runtime) : QString();
 }
 

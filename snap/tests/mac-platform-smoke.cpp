@@ -3,15 +3,23 @@
 #include "capture-request.hpp"
 #include "capture.hpp"
 #include "cli-path.hpp"
+#include "editor.hpp"
 #include "output-config.hpp"
 #include "platform-traits.hpp"
 #include "video-ipc.h"
 
+#include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QEnterEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QtEnvironmentVariables>
+#include <QtTest/QTest>
+
+#include <sys/stat.h>
 
 #include <utility>
 
@@ -97,6 +105,98 @@ bool checkPaths(QString &error) {
   return true;
 }
 
+/// The runtime directory fails closed: a symlink in its place is refused
+/// rather than written through, and a missing or loose one ends up 0700.
+bool checkRuntimeDirectorySafety(QString &error) {
+  const QString runtime = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
+  const auto restore = qScopeGuard([&runtime] { qputenv("OMACAP_RUNTIME_DIR", runtime.toUtf8()); });
+  QTemporaryDir scratch;
+  if (!scratch.isValid()) {
+    error = QStringLiteral("No temporary directory for the runtime checks");
+    return false;
+  }
+  // A real directory (not a link to one), mode exactly 0700.
+  const auto privateDirectory = [](const QString &path) {
+    struct stat info{};
+    return ::lstat(QFile::encodeName(path).constData(), &info) == 0 && S_ISDIR(info.st_mode) &&
+           (info.st_mode & 07777) == S_IRWXU;
+  };
+
+  const QString target = scratch.filePath(QStringLiteral("elsewhere"));
+  const QString link = scratch.filePath(QStringLiteral("linked"));
+  if (!QDir().mkpath(target) || !QFile::link(target, link)) {
+    error = QStringLiteral("Could not set up the symlinked runtime directory");
+    return false;
+  }
+  qputenv("OMACAP_RUNTIME_DIR", link.toUtf8());
+  if (const QString shown = omacapRuntimeDir(); !shown.isEmpty()) {
+    error = QStringLiteral("A symlinked runtime directory was accepted: %1").arg(shown);
+    return false;
+  }
+  // Nor may the refusal turn into the working directory's "snap".
+  const bool relativeBefore = QFileInfo::exists(QStringLiteral("snap"));
+  if (!secureRuntimeDirectory().isEmpty() ||
+      QFileInfo::exists(QDir(target).filePath(QStringLiteral("snap"))) ||
+      QFileInfo::exists(QStringLiteral("snap")) != relativeBefore) {
+    error = QStringLiteral("Screenshot working files went through a refused runtime directory");
+    return false;
+  }
+
+  const QString missing = scratch.filePath(QStringLiteral("missing/run"));
+  qputenv("OMACAP_RUNTIME_DIR", missing.toUtf8());
+  if (omacapRuntimeDir() != missing || !privateDirectory(missing) ||
+      !privateDirectory(scratch.filePath(QStringLiteral("missing")))) {
+    error = QStringLiteral("A missing runtime directory was not created 0700: %1")
+                .arg(omacapRuntimeDir());
+    return false;
+  }
+
+  const QString loose = scratch.filePath(QStringLiteral("loose"));
+  if (!QDir().mkpath(loose) ||
+      !QFile::setPermissions(loose, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                        QFileDevice::ExeOwner | QFileDevice::ReadGroup |
+                                        QFileDevice::ExeGroup | QFileDevice::ReadOther |
+                                        QFileDevice::ExeOther)) {
+    error = QStringLiteral("Could not set up the loose runtime directory");
+    return false;
+  }
+  qputenv("OMACAP_RUNTIME_DIR", loose.toUtf8());
+  if (omacapRuntimeDir() != loose || !privateDirectory(loose)) {
+    error = QStringLiteral("A 0755 runtime directory was not tightened to 0700");
+    return false;
+  }
+  return true;
+}
+
+/// Status hints read as macOS writes them, but what is interpolated into
+/// them (a window title naming a file here) stays as it is.
+bool checkStatusKeyText(QString &error) {
+  const QString title = QStringLiteral("Alt+notes.png · Ctrl+Shift+S draft");
+  CaptureData capture;
+  capture.monitor.geometry = QRect(0, 0, 800, 600);
+  capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
+  capture.source.fill(QColor(QStringLiteral("#6480a0")));
+  capture.previewSize = QSize(800, 600);
+  capture.windows = {{{300, 150, 300, 300}, QStringLiteral("1"), title, QStringLiteral("preview")}};
+
+  CaptureEditor editor(capture, CaptureEditor::CaptureMode::Window);
+  editor.setSuppressSnapshots(true);
+  editor.resize(800, 600);
+  editor.show();
+  QApplication::processEvents();
+  QEnterEvent enter({60, 300}, {60, 300}, editor.mapToGlobal(QPoint(60, 300)));
+  QApplication::sendEvent(&editor, &enter);
+  QTest::keyClick(&editor, Qt::Key_Right, kPlatformWindowModifier);
+  QApplication::processEvents();
+  const QString wanted = title + QStringLiteral(u" · ⌘Arrows choose · Enter captures");
+  if (editor.statusForTest() != wanted) {
+    error = QStringLiteral("Window status is \"%1\", expected \"%2\"")
+                .arg(editor.statusForTest(), wanted);
+    return false;
+  }
+  return true;
+}
+
 /// What resolveCaptureRequest() makes of `arguments`: empty when it accepts
 /// them, else the refusal.
 QString refusal(const QStringList &arguments) {
@@ -111,15 +211,26 @@ QString refusal(const QStringList &arguments) {
 bool checkRefusals(QString &error) {
   for (const QStringList &arguments :
        {QStringList{QStringLiteral("--scroll")}, QStringList{QStringLiteral("scroll")},
-        QStringList{QStringLiteral("--record-picker")}}) {
-    if (refusal(arguments).isEmpty()) {
-      error = QStringLiteral("macOS accepted %1").arg(arguments.join(u' '));
+        QStringList{QStringLiteral("--record-picker")},
+        // A pin is no way around it.
+        QStringList{QStringLiteral("--pin"), QStringLiteral("foo.png"),
+                    QStringLiteral("--record-picker")},
+        QStringList{QStringLiteral("--preview"), QStringLiteral("foo.png"),
+                    QStringLiteral("--record-picker")},
+        QStringList{QStringLiteral("--pin"), QStringLiteral("foo.png"),
+                    QStringLiteral("--scroll")}}) {
+    if (const QString refused = refusal(arguments);
+        !refused.contains(QStringLiteral("not available on this platform"))) {
+      error =
+          QStringLiteral("macOS did not refuse \"%1\" as unavailable: %2")
+              .arg(arguments.join(u' '), refused.isEmpty() ? QStringLiteral("accepted") : refused);
       return false;
     }
   }
   for (const QStringList &arguments :
        {QStringList{}, QStringList{QStringLiteral("--capture-region")},
-        QStringList{QStringLiteral("fullscreen"), QStringLiteral("--copy")}}) {
+        QStringList{QStringLiteral("fullscreen"), QStringLiteral("--copy")},
+        QStringList{QStringLiteral("--pin"), QStringLiteral("foo.png")}}) {
     if (const QString refused = refusal(arguments); !refused.isEmpty()) {
       error = QStringLiteral("macOS refused \"%1\": %2").arg(arguments.join(u' '), refused);
       return false;
@@ -130,5 +241,6 @@ bool checkRefusals(QString &error) {
 } // namespace
 
 bool runMacPlatformSmoke(QString &error) {
-  return checkKeyText(error) && checkPaths(error) && checkRefusals(error);
+  return checkKeyText(error) && checkPaths(error) && checkRuntimeDirectorySafety(error) &&
+         checkStatusKeyText(error) && checkRefusals(error);
 }

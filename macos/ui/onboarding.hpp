@@ -2,6 +2,11 @@
  *  first capture needs it. */
 #pragma once
 
-/// Shows the first-run window when OmaCap cannot capture the screen yet.
-/// GUI thread.
-void showOnboardingIfNeeded();
+#include <functional>
+
+/// Shows the first-run window, or brings it forward when it is already up.
+/// `onGranted` runs once, on the GUI thread, when the window sees the
+/// permission granted (screen-permission.hpp). GUI thread.
+void showOnboardingWindow(std::function<void()> onGranted = {});
+/// Whether the first-run window is on screen. GUI thread.
+[[nodiscard]] bool isOnboardingVisible();
