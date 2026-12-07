@@ -7,7 +7,8 @@
  *  negative origins included. Pixels come from SCScreenshotManager alone:
  *  the CGWindowList and CGDisplay image calls are gone at our macOS 15 floor.
  *  Probes and captures are safe on any thread: Qt's screens are read on the
- *  GUI thread alone (rememberScreenNames()). */
+ *  GUI thread alone (rememberScreenNames()), and a capture waits on nothing
+ *  but its own ScreenCaptureKit requests. */
 #include "capture.hpp"
 #include "screen-permission.hpp"
 #include "startup-timing.hpp"
@@ -35,7 +36,8 @@
 #include <vector>
 
 namespace {
-/// How long one ScreenCaptureKit request may take before a capture gives up.
+/// How long a capture may wait on ScreenCaptureKit in all: listing the
+/// displays, the screenshot and a retry share it.
 constexpr std::int64_t kScreenCaptureKitTimeout = 5 * NSEC_PER_SEC;
 /// Windows narrower or shorter than this, in points, are helpers, never
 /// something to pick.
@@ -45,6 +47,10 @@ const QString kPermissionError = QStringLiteral(
     "Screen capture failed: OmaCap needs the Screen Recording permission. Turn "
     "it on in System Settings > Privacy & Security > Screen Recording, then "
     "reopen OmaCap.");
+const QString kTimeoutError =
+    QStringLiteral("Screen capture failed: ScreenCaptureKit did not answer within 5 s");
+const QString kDisplayChangedError =
+    QStringLiteral("Screen capture failed: the display changed; try capturing again.");
 
 // Displays
 
@@ -55,9 +61,11 @@ struct ScreenNames {
   QHash<CGDirectDisplayID, QString> byDisplay;
 };
 
+/// Never destroyed, like contentCache(): a capture on a worker may still
+/// name a display while the process exits.
 ScreenNames &screenNames() {
-  static ScreenNames names;
-  return names;
+  static ScreenNames *const names = new ScreenNames;
+  return *names;
 }
 
 /// Refreshes screenNames() from Qt. Does nothing off the GUI thread, so every
@@ -116,19 +124,6 @@ std::optional<CGDirectDisplayID> displayAt(CGPoint point) {
   return CGDisplayPrimaryDisplay(display);
 }
 
-/// The display a MonitorInfo describes: by geometry, which our probes take
-/// from the display itself, else by name.
-std::optional<CGDirectDisplayID> displayFor(const MonitorInfo &monitor) {
-  const std::vector<CGDirectDisplayID> displays = activeDisplays();
-  if (const auto match = std::ranges::find(displays, monitor.geometry, &displayGeometry);
-      match != displays.end())
-    return *match;
-  if (const auto match = std::ranges::find(displays, monitor.name, &displayName);
-      match != displays.end())
-    return *match;
-  return std::nullopt;
-}
-
 bool describeDisplay(CGDirectDisplayID display, MonitorInfo &monitor, QString &error) {
   const QRect geometry = displayGeometry(display);
   if (geometry.isEmpty()) {
@@ -156,6 +151,22 @@ bool describeDisplay(CGDirectDisplayID display, MonitorInfo &monitor, QString &e
   return true;
 }
 
+/// The display `monitor` describes, while it still looks as it did to the
+/// probe that made `monitor`: the same name, which the editor knows screens
+/// by, at the same geometry with the same pixels. Nullopt once it moved,
+/// changed mode, swapped places or left: pixels sized and windows placed by
+/// `monitor` would come out stretched or off.
+std::optional<CGDirectDisplayID> displayFor(const MonitorInfo &monitor) {
+  for (const CGDirectDisplayID display : activeDisplays()) {
+    MonitorInfo now;
+    QString ignored;
+    if (describeDisplay(display, now, ignored) && now.name == monitor.name &&
+        now.geometry == monitor.geometry && now.pixelSize == monitor.pixelSize)
+      return display;
+  }
+  return std::nullopt;
+}
+
 std::optional<CGPoint> pointerLocation() {
   CGEventRef event = CGEventCreate(nullptr);
   if (!event)
@@ -174,10 +185,17 @@ NSArray<NSDictionary *> *onScreenWindows() {
       kCGNullWindowID));
 }
 
-bool omacapOnScreen(NSArray<NSDictionary *> *windows) {
+/// Whether one of OmaCap's own windows shows on `monitor`, where a capture
+/// of it would catch it.
+bool omacapShowsOn(NSArray<NSDictionary *> *windows, const MonitorInfo &monitor) {
   const pid_t omacap = getpid();
   for (NSDictionary *window in windows) {
-    if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == omacap)
+    CGRect frame;
+    if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == omacap &&
+        [window[(__bridge id)kCGWindowAlpha] doubleValue] > 0 &&
+        CGRectMakeWithDictionaryRepresentation(
+            (__bridge CFDictionaryRef)window[(__bridge id)kCGWindowBounds], &frame) &&
+        QRectF::fromCGRect(frame).intersects(monitor.geometry))
       return true;
   }
   return false;
@@ -231,10 +249,6 @@ QVector<WindowTarget> windowTargets(NSArray<NSDictionary *> *windows,
 
 // ScreenCaptureKit
 
-dispatch_time_t screenCaptureKitDeadline() {
-  return dispatch_time(DISPATCH_TIME_NOW, kScreenCaptureKitTimeout);
-}
-
 QString describeFailure(NSError *error) {
   if ([error.domain isEqualToString:SCStreamErrorDomain] &&
       error.code == SCStreamErrorUserDeclined)
@@ -245,8 +259,8 @@ QString describeFailure(NSError *error) {
 }
 
 /// Asks ScreenCaptureKit for the displays and apps it can capture, waiting
-/// up to kScreenCaptureKitTimeout. Nil, with `error` set, on failure.
-SCShareableContent *fetchShareableContent(QString &error) {
+/// until `deadline`. Nil, with `error` set, on failure.
+SCShareableContent *fetchContent(dispatch_time_t deadline, QString &error) {
   // Shared with the handler, which may still run after the wait gave up.
   struct Answer {
     SCShareableContent *content = nil;
@@ -263,9 +277,8 @@ SCShareableContent *fetchShareableContent(QString &error) {
                                  answer->error = failure;
                                  dispatch_semaphore_signal(answer->done);
                                }];
-  if (dispatch_semaphore_wait(answer->done, screenCaptureKitDeadline()) != 0) {
-    error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not list the "
-                           "displays within 5 s");
+  if (dispatch_semaphore_wait(answer->done, deadline) != 0) {
+    error = kTimeoutError;
     return nil;
   }
   if (!answer->content)
@@ -276,40 +289,43 @@ SCShareableContent *fetchShareableContent(QString &error) {
 /// The last content fetched, kept while display changes are watched, which
 /// prewarmScreenCapture() starts. A capture then skips the slow fetch.
 struct ContentCache {
-  /// Serializes fetches, and alone touches `content` and `fetchedIn`.
-  dispatch_queue_t queue = dispatch_queue_create(
-      "dev.omacap.screen-content",
-      dispatch_queue_attr_make_with_autorelease_frequency(
-          DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM));
+  /// Guards `content` and `fetchedIn`, and is never held across a request.
+  std::mutex mutex;
   SCShareableContent *content = nil;
   std::uint64_t fetchedIn = 0;
   /// 0 while display changes go unwatched, then bumped by each one: content
-  /// is current only in the generation it was fetched in.
+  /// is current only in the generation it was fetched in, and a capture that
+  /// spans a bump may hold the layout before it.
   std::atomic<std::uint64_t> generation = 0;
+  /// Whether a warmup runs, and whether another was asked for since it began
+  /// (warmContent()).
+  std::atomic<bool> warming = false;
+  std::atomic<bool> warmAgain = false;
 };
 
+/// Never destroyed: a ScreenCaptureKit answer or a display change may still
+/// arrive while the process exits, after static destructors ran.
 ContentCache &contentCache() {
-  static ContentCache cache;
-  return cache;
+  static ContentCache *const cache = new ContentCache;
+  return *cache;
 }
 
-/// On the cache's queue: whether the kept content is from this generation.
-bool contentIsCurrent() {
-  const ContentCache &cache = contentCache();
-  return cache.content && cache.fetchedIn == cache.generation.load();
-}
-
-/// On the cache's queue: fresh content, kept when display changes are being
-/// watched and none raced the fetch.
-SCShareableContent *refreshContent(QString &error) {
+/// The kept content, if it is current.
+SCShareableContent *keptContent() {
   ContentCache &cache = contentCache();
-  const std::uint64_t generation = cache.generation.load();
-  SCShareableContent *content = fetchShareableContent(error);
-  if (content && generation != 0 && cache.generation.load() == generation) {
+  const std::scoped_lock lock(cache.mutex);
+  return cache.fetchedIn == cache.generation.load() ? cache.content : nil;
+}
+
+/// Keeps `content`, fetched in `generation`, unless display changes go
+/// unwatched or one came since.
+void keepContent(SCShareableContent *content, std::uint64_t generation) {
+  ContentCache &cache = contentCache();
+  const std::scoped_lock lock(cache.mutex);
+  if (generation != 0 && cache.generation.load() == generation) {
     cache.content = content;
     cache.fetchedIn = generation;
   }
-  return content;
 }
 
 SCDisplay *findDisplay(SCShareableContent *content, CGDirectDisplayID display) {
@@ -329,33 +345,49 @@ SCRunningApplication *findOmacap(SCShareableContent *content) {
   return nil;
 }
 
-/// Content that can capture `display`: the kept one when it is current,
-/// else a fresh fetch. It lists only apps with windows on screen, so when
-/// OmaCap shows one now (`showsOmacap`) content that does not know OmaCap
-/// would let it into the capture.
-SCShareableContent *shareableContent(CGDirectDisplayID display, bool showsOmacap,
-                                     QString &error) {
-  __block SCShareableContent *content = nil;
-  QString *failure = &error; // Blocks copy C++ captures as const.
-  dispatch_sync(contentCache().queue, ^{
-    SCShareableContent *kept = contentCache().content;
-    content = contentIsCurrent() && findDisplay(kept, display) &&
-                      (!showsOmacap || findOmacap(kept))
-                  ? kept
-                  : refreshContent(*failure);
-  });
-  return content;
+void warmOnce();
+
+/// Ends a warmup, and starts the one a request during it asked for.
+void warmupDone() {
+  ContentCache &cache = contentCache();
+  cache.warming.store(false);
+  if (cache.warmAgain.load() && !cache.warming.exchange(true))
+    warmOnce();
+}
+
+/// One warmup: content asked for without waiting on it, unless the kept
+/// content is current. ScreenCaptureKit's answer ends it.
+void warmOnce() {
+  ContentCache &cache = contentCache();
+  cache.warmAgain.store(false);
+  if (keptContent() || !hasScreenCapturePermission()) {
+    warmupDone();
+    return;
+  }
+  const std::uint64_t generation = cache.generation.load();
+  [SCShareableContent
+      getShareableContentExcludingDesktopWindows:YES
+                             onScreenWindowsOnly:YES
+                               completionHandler:^(SCShareableContent *content,
+                                                   NSError *failure) {
+                                 if (content)
+                                   keepContent(content, generation);
+                                 else
+                                   qWarning().noquote()
+                                       << "Could not warm screen capture:"
+                                       << QString::fromNSString(failure.localizedDescription);
+                                 warmupDone();
+                               }];
 }
 
 /// Fetches content in the background unless the kept content is current.
+/// One warmup runs at a time, and any number of requests during it make one
+/// more after it. A capture never waits on either: it fetches for itself.
 void warmContent() {
-  dispatch_async(contentCache().queue, ^{
-    if (contentIsCurrent() || !hasScreenCapturePermission())
-      return;
-    QString error;
-    if (!refreshContent(error))
-      qWarning().noquote() << "Could not warm screen capture:" << error;
-  });
+  ContentCache &cache = contentCache();
+  cache.warmAgain.store(true);
+  if (!cache.warming.exchange(true))
+    warmOnce();
 }
 
 /// Each display reports a change twice, before and after: both outdate the
@@ -375,38 +407,15 @@ struct ScreenshotAnswer {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
 };
 
-/// Starts capturing `monitor` at its pixel size without OmaCap's own
-/// windows. Null, with `error` set, when it cannot start.
-std::shared_ptr<ScreenshotAnswer> startScreenshot(const MonitorInfo &monitor,
-                                                  bool showsOmacap, QString &error) {
-  if (!hasScreenCapturePermission()) {
-    error = kPermissionError;
-    return nullptr;
-  }
-  const std::optional<CGDirectDisplayID> display = displayFor(monitor);
-  if (!display) {
-    error = QStringLiteral("Screen capture failed: display %1 is no longer connected")
-                .arg(monitor.name);
-    return nullptr;
-  }
-  SCShareableContent *content = shareableContent(*display, showsOmacap, error);
-  if (!content)
-    return nullptr;
-  SCDisplay *target = findDisplay(content, *display);
-  if (!target) {
-    error = QStringLiteral("Screen capture failed: ScreenCaptureKit cannot capture display %1")
-                .arg(monitor.name);
-    return nullptr;
-  }
-  SCRunningApplication *omacap = findOmacap(content);
+/// Starts capturing `display` at `pixels`, leaving out `omacap`'s windows
+/// when it is set.
+std::shared_ptr<ScreenshotAnswer> startScreenshot(SCDisplay *display,
+                                                  SCRunningApplication *omacap,
+                                                  QSize pixels) {
   SCContentFilter *filter =
-      [[SCContentFilter alloc] initWithDisplay:target
+      [[SCContentFilter alloc] initWithDisplay:display
                          excludingApplications:omacap ? @[ omacap ] : @[]
                               exceptingWindows:@[]];
-
-  const QSize pixels = monitor.pixelSize.isEmpty()
-                           ? (QSizeF(monitor.geometry.size()) * monitor.scale).toSize()
-                           : monitor.pixelSize;
   SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
   configuration.width = static_cast<size_t>(pixels.width());
   configuration.height = static_cast<size_t>(pixels.height());
@@ -454,10 +463,10 @@ QImage toQImage(CGImageRef image) {
   return converted;
 }
 
-QImage awaitScreenshot(const ScreenshotAnswer &answer, QString &error) {
-  if (dispatch_semaphore_wait(answer.done, screenCaptureKitDeadline()) != 0) {
-    error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not capture the "
-                           "display within 5 s");
+QImage awaitScreenshot(const ScreenshotAnswer &answer, dispatch_time_t deadline,
+                       QString &error) {
+  if (dispatch_semaphore_wait(answer.done, deadline) != 0) {
+    error = kTimeoutError;
     return {};
   }
   if (!answer.image) {
@@ -468,6 +477,64 @@ QImage awaitScreenshot(const ScreenshotAnswer &answer, QString &error) {
   if (image.isNull())
     error = QStringLiteral("Screen capture failed: the captured image could not be read");
   return image;
+}
+
+enum class Attempt { Captured, Failed, DisplayChanged };
+
+/// One try at `monitor`'s pixels, and its windows when `includeWindows` is
+/// set, giving up at `deadline`. DisplayChanged when a display changed while
+/// it ran: what it got may show the layout before.
+Attempt captureOnce(const MonitorInfo &monitor, CaptureData &capture, bool includeWindows,
+                    dispatch_time_t deadline, QString &error) {
+  ContentCache &cache = contentCache();
+  const std::uint64_t generation = cache.generation.load();
+  const std::optional<CGDirectDisplayID> display = displayFor(monitor);
+  if (!display) {
+    error = kDisplayChangedError;
+    return Attempt::Failed;
+  }
+
+  // ScreenCaptureKit lists only apps with windows on screen: content kept
+  // from before a pin or a toast appeared may not know OmaCap, and would let
+  // its windows into the capture. Such content is fetched anew.
+  SCShareableContent *content = keptContent();
+  if (!content || !findDisplay(content, *display) || !findOmacap(content)) {
+    content = fetchContent(deadline, error);
+    if (!content)
+      return Attempt::Failed;
+    if (cache.generation.load() != generation)
+      return Attempt::DisplayChanged;
+    keepContent(content, generation);
+  }
+  SCDisplay *target = findDisplay(content, *display);
+  if (!target) {
+    error = QStringLiteral("Screen capture failed: ScreenCaptureKit cannot capture display %1")
+                .arg(monitor.name);
+    return Attempt::Failed;
+  }
+  // Listed after the content, so a window shown during the fetch counts.
+  NSArray<NSDictionary *> *windows = onScreenWindows();
+  SCRunningApplication *omacap = findOmacap(content);
+  if (!omacap && omacapShowsOn(windows, monitor)) {
+    error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not list OmaCap, so "
+                           "its own windows would show; try capturing again.");
+    return Attempt::Failed;
+  }
+  const std::shared_ptr<ScreenshotAnswer> screenshot =
+      startScreenshot(target, omacap, monitor.pixelSize);
+
+  // While ScreenCaptureKit works.
+  if (includeWindows) {
+    capture.windows = windowTargets(windows, monitor);
+    startupTimingMark("windows listed");
+  }
+  QImage image = awaitScreenshot(*screenshot, deadline, error);
+  if (image.isNull())
+    return Attempt::Failed;
+  if (cache.generation.load() != generation || displayFor(monitor) != display)
+    return Attempt::DisplayChanged;
+  capture.source = std::move(image);
+  return Attempt::Captured;
 }
 } // namespace
 
@@ -510,8 +577,6 @@ bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
       return false;
     }
 
-    NSArray<NSDictionary *> *windows = onScreenWindows();
-    std::shared_ptr<ScreenshotAnswer> screenshot;
     const QString testCapture = qEnvironmentVariable("OMACAP_TEST_CAPTURE");
     if (!testCapture.isEmpty()) {
       if (!capture.source.load(testCapture)) {
@@ -519,19 +584,25 @@ bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
                     .arg(testCapture);
         return false;
       }
-    } else if (screenshot = startScreenshot(monitor, omacapOnScreen(windows), error);
-               !screenshot) {
-      return false;
-    }
-
-    // While ScreenCaptureKit works.
-    if (includeWindows) {
-      capture.windows = windowTargets(windows, monitor);
-      startupTimingMark("windows listed");
-    }
-    if (screenshot) {
-      capture.source = awaitScreenshot(*screenshot, error);
-      if (capture.source.isNull())
+      if (includeWindows) {
+        capture.windows = windowTargets(onScreenWindows(), monitor);
+        startupTimingMark("windows listed");
+      }
+    } else {
+      if (!hasScreenCapturePermission()) {
+        error = kPermissionError;
+        return false;
+      }
+      const dispatch_time_t deadline =
+          dispatch_time(DISPATCH_TIME_NOW, kScreenCaptureKitTimeout);
+      // A display change during the first try earns one more, if `monitor`
+      // still fits its display; past that the caller probes again.
+      Attempt attempt = captureOnce(monitor, capture, includeWindows, deadline, error);
+      if (attempt == Attempt::DisplayChanged)
+        attempt = captureOnce(monitor, capture, includeWindows, deadline, error);
+      if (attempt == Attempt::DisplayChanged)
+        error = kDisplayChangedError;
+      if (attempt != Attempt::Captured)
         return false;
     }
     startupTimingMark("output pixels available");
@@ -544,10 +615,12 @@ void prewarmScreenCapture() {
   if (!hasScreenCapturePermission())
     return;
   rememberScreenNames();
-  // GUI thread only, so registering once needs no lock.
-  if (ContentCache &cache = contentCache(); cache.generation.load() == 0) {
-    CGDisplayRegisterReconfigurationCallback(&displaysChanged, nullptr);
+  // GUI thread only, so registering once needs no lock. Content is kept, and
+  // so worth warming, only while display changes are watched.
+  ContentCache &cache = contentCache();
+  if (cache.generation.load() == 0 &&
+      CGDisplayRegisterReconfigurationCallback(&displaysChanged, nullptr) == kCGErrorSuccess)
     cache.generation.store(1);
-  }
-  warmContent();
+  if (cache.generation.load() != 0)
+    warmContent();
 }
