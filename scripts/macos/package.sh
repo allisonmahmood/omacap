@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds, tests and packages OmaCap.app into dist/: a standalone arm64 bundle with Qt deployed,
-# signed inside-out, proven by verify-bundle.sh, then a drag-to-Applications disk image,
-# dist/OmaCap-VERSION-arm64.dmg.
+# signed inside-out, proven by verify-bundle.sh, then a drag-to-Applications disk image, made and
+# checked in scratch space and moved to dist/OmaCap-VERSION-arm64.dmg only once it passes.
 # Usage: scripts/macos/package.sh [--no-build] [--no-test]
 #   --no-build  package the app already in $BUILD_DIR (default build-macos/)
 #   --no-test   build without running omacap-mac-tests
@@ -25,6 +25,25 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+# Scratch space for the disk image, made further down. It holds the image's mount point, so it
+# is removed only after a detach succeeds: rm -rf through a live mount would reach into it.
+work=
+attached=0
+cleanup() {
+  if ((attached)); then
+    if hdiutil detach -quiet "$work/mount" || hdiutil detach -quiet -force "$work/mount"; then
+      attached=0
+    else
+      echo "Left $work in place: $work/mount would not detach." >&2
+      return
+    fi
+  fi
+  if [[ -n $work ]]; then
+    rm -rf -- "$work"
+  fi
+}
+trap cleanup EXIT
 
 version=$(cat "$repo/VERSION")
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -61,6 +80,11 @@ cp "$qt/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/
 # QtNetwork brings TLS and network-information plugins, but OmaCap opens no connections. No SQL.
 rm -rf -- "$app/Contents/PlugIns/"{tls,networkinformation,sqldrivers}
 echo "    plugins: $(cd "$app/Contents/PlugIns" && find . -name '*.dylib' | sed 's|^\./||' | sort | tr '\n' ' ')"
+# Qt opens the Cocoa plugin by name at launch: without it the app opens no window anywhere.
+if [[ ! -f $app/Contents/PlugIns/platforms/libqcocoa.dylib ]]; then
+  echo "macdeployqt deployed no platforms/libqcocoa.dylib from $qt." >&2
+  exit 1
+fi
 
 # Official Qt is universal; the app is arm64 only, so its copy of Qt need not carry x86_64.
 echo '==> Thinning to arm64'
@@ -108,25 +132,24 @@ echo '==> Verifying the bundle'
 "$here/verify-bundle.sh" "$app"
 
 echo '==> Making the disk image'
-root=$(mktemp -d)
-mount=$(mktemp -d)
-cleanup() {
-  hdiutil detach -quiet "$mount" 2> /dev/null || true
-  rm -rf -- "$root" "$mount"
-}
-trap cleanup EXIT
-ditto "$app" "$root/OmaCap.app"
-ln -s /Applications "$root/Applications"
-hdiutil create -quiet -volname OmaCap -srcfolder "$root" -ov -format UDZO "$dmg"
+work=$(mktemp -d)
+image=$(basename "$dmg")
+mkdir "$work/root" "$work/mount"
+ditto "$app" "$work/root/OmaCap.app"
+ln -s /Applications "$work/root/Applications"
+hdiutil create -quiet -volname OmaCap -srcfolder "$work/root" -format UDZO "$work/$image"
 # What ships is the image: its copy must keep the signature and the Applications link.
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
-codesign --verify --deep --strict "$mount/OmaCap.app"
-if [[ ! -L $mount/Applications ]]; then
-  echo "$dmg has no Applications link." >&2
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/$image"
+attached=1
+codesign --verify --deep --strict "$work/mount/OmaCap.app"
+if [[ ! -L $work/mount/Applications ]]; then
+  echo "$image has no Applications link." >&2
   exit 1
 fi
-hdiutil detach -quiet "$mount"
-(cd "$dist" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+hdiutil detach -quiet "$work/mount"
+attached=0
+(cd "$work" && shasum -a 256 "$image" > "$image.sha256")
+mv -- "$work/$image" "$work/$image.sha256" "$dist/"
 
 app_bytes=$(find "$app" -type f -exec stat -f %z {} + | awk '{ total += $1 } END { print total }')
 dmg_bytes=$(stat -f %z "$dmg")

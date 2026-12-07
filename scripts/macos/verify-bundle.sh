@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Proves an OmaCap.app stands alone, so it runs on a Mac that has never seen a build:
-#   1. every library and rpath in every Mach-O resolves inside the bundle or to the system
-#   2. every Mach-O is arm64 only, for macOS 15.0 or earlier
+#   1. every library and rpath in every Mach-O resolves inside the bundle or to the system,
+#      and the Cocoa platform plugin is bundled
+#   2. every Mach-O is arm64 only, built for macOS 15.0 or earlier
 #   3. the signature verifies (--deep --strict)
 #   4. the bundle renders a screenshot offscreen (--self-check) and dyld loads nothing from
 #      outside the bundle, /System or /usr/lib while it does
-#   5. Info.plist names dev.omacap.OmaCap as a menu bar app (LSUIElement)
+#   5. Info.plist names dev.omacap.OmaCap as a menu bar app (LSUIElement) for macOS 15.0
 # Runs every check, then exits 1 if any failed.
 # Usage: scripts/macos/verify-bundle.sh path/to/OmaCap.app
 set -euo pipefail
@@ -32,36 +33,88 @@ report() {
   fi
 }
 
-# Prints what dyld reads from Mach-O $1: "load NAME" per library, "rpath PATH" per rpath.
+# Prints what dyld reads from Mach-O $1, one per line: "load<TAB>NAME" per library and
+# "rpath<TAB>PATH" per rpath, spaces in names kept.
 load_commands() {
   otool -l "$1" | awk '
-    $1 == "cmd" { cmd = $2 }
-    $1 == "name" && cmd ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/ { print "load", $2 }
-    $1 == "path" && cmd == "LC_RPATH" { print "rpath", $2 }'
+    $1 == "cmd" { cmd = $2; next }
+    ($1 == "name" && cmd ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/) ||
+    ($1 == "path" && cmd == "LC_RPATH") {
+      kind = ($1 == "name") ? "load" : "rpath"
+      sub(/^[ \t]*(name|path) /, "")
+      sub(/ \(offset [0-9]+\)$/, "")
+      print kind "\t" $0
+    }'
 }
 
-# Prints the file dyld would load for install name $2 in Mach-O $1, given the rpaths in $3,
-# or nothing when the name points outside the bundle and the system.
+# Prints absolute path $1 with "." and ".." resolved and repeated slashes collapsed, from its
+# text alone: where a load path points, whether or not a file is there.
+normalize() {
+  NORMALIZE=$1 awk 'BEGIN {
+    n = split(ENVIRON["NORMALIZE"], part, "/")
+    for (i = 1; i <= n; i++) {
+      if (part[i] == "" || part[i] == ".") continue
+      if (part[i] == "..") { if (k) k--; continue }
+      out[++k] = part[i]
+    }
+    for (i = 1; i <= k; i++) path = path "/" out[i]
+    print (k ? path : "/")
+  }'
+}
+
+# Prints load path $2 of Mach-O $1 as the absolute, normalized path dyld reads: @loader_path is
+# $1's directory, @executable_path the executable's. Prints nothing for @rpath or a relative path.
+expand() {
+  case $2 in
+    @executable_path | @executable_path/*) normalize "$app/Contents/MacOS${2#@executable_path}" ;;
+    @loader_path | @loader_path/*) normalize "$(dirname "$1")${2#@loader_path}" ;;
+    /*) normalize "$2" ;;
+  esac
+}
+
+# Prints the rpath directories of Mach-O $1, given its load_commands $2, one per line.
+rpath_dirs() {
+  local kind path
+  while IFS=$'\t' read -r kind path; do
+    if [[ $kind == rpath ]]; then
+      expand "$1" "$path"
+    fi
+  done <<< "$2"
+}
+
+# Prints the file dyld would load for install name $2 in Mach-O $1, searching the rpath
+# directories $3 for an @rpath name, or nothing when it finds none.
 resolve() {
-  local image=$1 name=$2 rpath dir
-  case $name in
-    /System/* | /usr/lib/*) printf '%s\n' "$name" ;;
-    @executable_path/*) printf '%s\n' "$app/Contents/MacOS/${name#@executable_path/}" ;;
-    @loader_path/*) printf '%s\n' "$(dirname "$image")/${name#@loader_path/}" ;;
+  local dir
+  case $2 in
     @rpath/*)
-      while IFS= read -r rpath; do
-        case $rpath in
-          @executable_path/*) dir=$app/Contents/MacOS/${rpath#@executable_path/} ;;
-          @loader_path/*) dir=$(dirname "$image")/${rpath#@loader_path/} ;;
-          *) continue ;;
-        esac
-        if [[ -e $dir/${name#@rpath/} ]]; then
-          printf '%s\n' "$dir/${name#@rpath/}"
+      while IFS= read -r dir; do
+        if [[ -n $dir && -e $dir/${2#@rpath/} ]]; then
+          normalize "$dir/${2#@rpath/}"
           return
         fi
       done <<< "$3"
       ;;
+    *) expand "$1" "$2" ;;
   esac
+}
+
+# True when normalized path $1 is in the bundle or the system's own libraries. /System/Volumes
+# is the data volume, which holds Homebrew and /usr/local.
+inside() {
+  case $1 in
+    "$app" | "$app"/*) return 0 ;;
+    /System/Volumes/*) return 1 ;;
+    /System/* | /usr/lib/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# True when macOS version $1, such as 15.0 or 14.6.1, is 15.0 or earlier.
+at_most_15() {
+  local version='^[0-9]+(\.[0-9]+){0,2}$'
+  [[ $1 =~ $version ]] &&
+    awk -v v="$1" 'BEGIN { split(v, p, "."); exit !(p[1] * 10000 + p[2] * 100 + p[3] <= 150000) }'
 }
 
 machos=()
@@ -77,59 +130,69 @@ fi
 echo "Verifying $app (${#machos[@]} Mach-O files)"
 
 # 1. Load paths. A library dyld finds only on this Mac (Homebrew, /usr/local, a build or Qt
-# directory) is a crash on every other Mac. @rpath resolves along the image's own rpaths,
-# then the executable's, as dyld searches for a plugin Qt opens.
+# directory) is a crash on every other Mac. Every path is resolved from the Mach-O that names
+# it and normalized before it is judged, so ".." cannot climb out of the bundle or /usr/lib.
+# @rpath resolves along the image's own rpaths, then the executable's, as dyld searches for a
+# plugin Qt opens. A bundled library must also be a real file in the bundle, not a symlink out.
 problems=
-exe_rpaths=$(load_commands "$exe" | sed -n 's/^rpath //p')
+exe_dirs=$(rpath_dirs "$exe" "$(load_commands "$exe")")
 for image in "${machos[@]}"; do
   rel=${image#"$app"/}
   commands=$(load_commands "$image")
-  rpaths=$(sed -n 's/^rpath //p' <<< "$commands")
-  while read -r kind path; do
+  dirs=$(rpath_dirs "$image" "$commands")$'\n'$exe_dirs
+  while IFS=$'\t' read -r kind path; do
     case $kind in
       rpath)
-        case $path in
-          @executable_path/* | @loader_path/*) ;;
-          *) problems+="$rel: rpath $path is outside the bundle"$'\n' ;;
-        esac
+        dir=$(expand "$image" "$path")
+        if [[ -z $dir ]] || ! inside "$dir"; then
+          problems+="$rel: rpath $path is outside the bundle and the system"$'\n'
+        fi
         ;;
       load)
-        target=$(resolve "$image" "$path" "$rpaths"$'\n'"$exe_rpaths")
-        case $target in
-          /System/* | /usr/lib/*) ;;
-          '') problems+="$rel: loads $path, which is neither in the bundle nor the system's"$'\n' ;;
-          *)
-            real=$(realpath "$target" 2> /dev/null || true)
-            if [[ $real != "$app"/* ]]; then
-              problems+="$rel: loads $path, which is not a file in the bundle"$'\n'
-            fi
-            ;;
-        esac
+        target=$(resolve "$image" "$path" "$dirs")
+        if [[ -z $target ]]; then
+          problems+="$rel: loads $path, which is neither in the bundle nor the system's"$'\n'
+        elif ! inside "$target"; then
+          problems+="$rel: loads $path, which is $target, outside the bundle and the system"$'\n'
+        elif [[ $target == "$app"/* && $(realpath "$target" 2> /dev/null || true) != "$app"/* ]]; then
+          problems+="$rel: loads $path, which is not a file in the bundle"$'\n'
+        fi
         ;;
     esac
   done <<< "$commands"
 done
-report 1 'Every library and rpath resolves inside the bundle or to /System, /usr/lib' "$problems"
+# Qt opens its platform plugin by name at launch, so no load command names it.
+if [[ ! -f $app/Contents/PlugIns/platforms/libqcocoa.dylib ]]; then
+  problems+="Contents/PlugIns/platforms/libqcocoa.dylib is missing: Qt has no Cocoa platform"$'\n'
+fi
+report 1 'Every library and rpath resolves inside the bundle or to /System, /usr/lib; Cocoa plugin bundled' "$problems"
 
-# 2. Architecture and deployment target.
+# 2. Architecture, platform and deployment target.
 problems=
 for image in "${machos[@]}"; do
   rel=${image#"$app"/}
-  archs=$(lipo -archs "$image")
+  # macOS kills lipo reading a Mach-O whose signature already failed at launch, so a failure
+  # here is a problem to report, not the end of the run.
+  archs=$(lipo -archs "$image" 2> /dev/null || true)
   if [[ $archs != arm64 ]]; then
-    problems+="$rel: $archs, not arm64 alone"$'\n'
+    problems+="$rel: ${archs:-no architecture lipo can read}, not arm64 alone"$'\n'
   fi
-  minos=$(vtool -show-build "$image" | awk '$1 == "minos" { print $2 }' || true)
-  if [[ -z $minos ]]; then
-    problems+="$rel: no LC_BUILD_VERSION minos"$'\n'
+  # "PLATFORM MINOS" per LC_BUILD_VERSION.
+  builds=$(vtool -show-build "$image" | awk '$1 == "platform" { platform = $2 } $1 == "minos" { print platform, $2 }' || true)
+  if [[ -z $builds ]]; then
+    problems+="$rel: no LC_BUILD_VERSION"$'\n'
+    continue
   fi
-  for version in $minos; do
-    if ! awk -v v="$version" 'BEGIN { split(v, p, "."); exit !(p[1] * 10000 + p[2] * 100 + p[3] <= 150000) }'; then
-      problems+="$rel: needs macOS $version"$'\n'
+  while read -r platform minos; do
+    if [[ $platform != MACOS ]]; then
+      problems+="$rel: built for $platform, not macOS"$'\n'
     fi
-  done
+    if ! at_most_15 "$minos"; then
+      problems+="$rel: needs macOS $minos"$'\n'
+    fi
+  done <<< "$builds"
 done
-report 2 'Every Mach-O is arm64 only, for macOS 15.0 or earlier' "$problems"
+report 2 'Every Mach-O is arm64 only, built for macOS 15.0 or earlier' "$problems"
 
 # 3. Signature.
 problems=
@@ -161,7 +224,8 @@ fi
 if [[ ! -s $png || $(od -An -tx1 -N8 "$png" | tr -d ' \n') != 89504e470d0a1a0a ]]; then
   problems+="--self-check wrote no PNG"$'\n'
 fi
-sed -nE 's/^dyld\[[0-9]+\]: <[0-9A-Fa-f-]+> //p' "$tmp/stderr" | sort -u > "$tmp/loaded"
+# "dyld[PID]: <UUID> PATH", or "<no uuid>" for a Mach-O built without one.
+sed -nE 's/^dyld\[[0-9]+\]: <[^>]*> //p' "$tmp/stderr" | sort -u > "$tmp/loaded"
 outside=$(awk -v app="$app/" '
   index($0, app) != 1 && $0 !~ /^\/(System|usr\/lib)\// { print "loaded from outside:", $0 }' "$tmp/loaded")
 if [[ -n $outside ]]; then
@@ -185,6 +249,7 @@ problems=
 plist=$app/Contents/Info.plist
 identifier=$(plutil -extract CFBundleIdentifier raw -o - "$plist" 2> /dev/null || true)
 menu_bar=$(plutil -extract LSUIElement raw -o - "$plist" 2> /dev/null || true)
+minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$plist" 2> /dev/null || true)
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2> /dev/null || true)
 if [[ $identifier != dev.omacap.OmaCap ]]; then
   problems+="CFBundleIdentifier is '$identifier', not dev.omacap.OmaCap"$'\n'
@@ -192,7 +257,10 @@ fi
 if [[ $menu_bar != true ]]; then
   problems+="LSUIElement is '$menu_bar', not true"$'\n'
 fi
-report 5 "Info.plist names dev.omacap.OmaCap, LSUIElement true (version $version)" "$problems"
+if ! at_most_15 "$minimum"; then
+  problems+="LSMinimumSystemVersion is '$minimum', not 15.0 or earlier"$'\n'
+fi
+report 5 "Info.plist names dev.omacap.OmaCap, LSUIElement true, LSMinimumSystemVersion $minimum (version $version)" "$problems"
 
 if ((failed)); then
   echo "$failed of 5 checks failed for $app" >&2

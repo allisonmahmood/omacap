@@ -49,19 +49,19 @@ Match the change to its row and run the proof before calling it done. CI runs th
 
 | Run | Proves |
 | --- | --- |
-| `scripts/macos/build.sh` | `OmaCap.app` and `omacap-mac-tests` build into `build-macos/` for arm64 and macOS 15, and the tests pass. Qt comes from `$OMACAP_QT_DIR`, `$CMAKE_PREFIX_PATH`, or the newest `~/omacap-deps/Qt/*/macos`. |
-| `scripts/macos/package.sh` | The same, then `dist/OmaCap.app`: Qt deployed, unused plugins (TLS, network information, SQL) removed, thinned to arm64, signed inside-out, passed through `verify-bundle.sh`. Then `dist/OmaCap-VERSION-arm64.dmg`, mounted to check its copy keeps the signature. Prints both sizes and the image's SHA-256. `--no-build` packages the existing build. |
+| `scripts/macos/build.sh` | `OmaCap.app` and `omacap-mac-tests` build into `build-macos/` for arm64 and macOS 15, and the tests pass (`ctest` fails if it finds none). Qt comes from `$OMACAP_QT_DIR`, `$CMAKE_PREFIX_PATH`, or the newest `~/omacap-deps/Qt/*/macos`. |
+| `scripts/macos/package.sh` | The same, then `dist/OmaCap.app`: Qt deployed, unused plugins (TLS, network information, SQL) removed, the Cocoa platform plugin present, thinned to arm64, signed inside-out, passed through `verify-bundle.sh`. Then the disk image, made in scratch space and mounted to check its copy keeps the signature; only then does it move to `dist/OmaCap-VERSION-arm64.dmg` with its `.sha256`. Prints both sizes and the image's SHA-256. `--no-build` packages the existing build. |
 | `scripts/macos/verify-bundle.sh APP` | The five checks below, on any `OmaCap.app`. Exits 1 if one fails. |
 
 `verify-bundle.sh` checks that:
 
-1. Every library and rpath in every Mach-O resolves inside the bundle or to `/System` and `/usr/lib`, so nothing comes from Homebrew, `/usr/local`, a home directory or a build.
-2. Every Mach-O is arm64 only, for macOS 15.0 or earlier (`lipo`, `vtool`).
+1. Every library and rpath in every Mach-O resolves inside the bundle or to `/System` and `/usr/lib`, so nothing comes from Homebrew, `/usr/local`, a home directory or a build. Each path is resolved from the Mach-O that declares it and its `..` normalized first, so `@loader_path/../../..` or `/usr/lib/../local` cannot climb out. `Contents/PlugIns/platforms/libqcocoa.dylib` must be there too: Qt opens it by name, so no load command shows it missing.
+2. Every Mach-O is arm64 only, built for the macOS platform and macOS 15.0 or earlier (`lipo`, `vtool`).
 3. `codesign --verify --deep --strict` passes.
 4. `--self-check` renders a styled screenshot offscreen through the bundle's Qt and fonts and checks the PNG it writes, in a clean environment and private state directories, while `DYLD_PRINT_LIBRARIES` shows nothing loaded from outside the bundle, `/System` and `/usr/lib`. The bundled offscreen plugin must be in that list: a hardened runtime silences dyld's printing, and an empty list proves nothing.
-5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`.
+5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`, and an `LSMinimumSystemVersion` of 15.0 or earlier.
 
-The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `snap/`, `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
+The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
 
 ### Headless proof and live proof
 
@@ -76,7 +76,7 @@ Everything above runs headless, on the offscreen platform plugin: it proves the 
 - macOS remembers Screen Recording by the app's designated requirement. Signed with a certificate, that is the certificate, which every build shares, so the grant survives rebuilds. Signed ad hoc, it is the build's hash, so every rebuild is a new app to TCC and has to be granted again.
 - `package.sh` signs with `$OMACAP_CODESIGN_IDENTITY`; else with a self-signed "OmaCap Local Signing" identity (Keychain Access, Certificate Assistant, Create a Certificate, type Code Signing) if a keychain has one; else ad hoc, with a warning. `$OMACAP_SIGN_KEYCHAIN` names a keychain outside the search list. Unlock it in each SSH session first, or `codesign` fails with `errSecInternalComponent`.
 - Local signing uses no hardened runtime: the signature verifies and the designated requirement holds without it. A Developer ID build for other people's Macs needs the hardened runtime and notarization, which `package.sh` does not do yet.
-- The disk image keeps the frameworks' symlinks and the signature. A zip made without `ditto -c -k --keepParent` or `zip -y` follows the symlinks and breaks the signature.
+- The disk image keeps the frameworks' symlinks and the signature. To zip the app instead, use `ditto -c -k --keepParent OmaCap.app OmaCap.zip`: `ditto` keeps the symlinks and extended attributes, and `--keepParent` puts the `OmaCap.app` directory itself in the archive, not only its contents. A plain `zip` without `-y` follows the symlinks and breaks the signature.
 - A self-signed or ad-hoc app that arrives by browser download or AirDrop is quarantined, and Gatekeeper refuses to open it. On your own Mac, run `xattr -dr com.apple.quarantine /Applications/OmaCap.app` or choose Open Anyway in Privacy & Security. Only Developer ID and notarization open it without that elsewhere.
 - macOS's `/bin/bash` is 3.2. `scripts/macos/` runs on it: no `mapfile`, no associative arrays, and no `"${array[@]}"` of an empty array under `set -u`.
 

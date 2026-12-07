@@ -8,6 +8,7 @@ on:
       - "macos/**"
       - "snap/**"
       - "src/record-request.*"
+      - "src/video-ipc.h"
       - "CMakeLists.txt"
       - "VERSION"
       - "scripts/macos/**"

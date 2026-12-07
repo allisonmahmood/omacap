@@ -36,5 +36,5 @@ esac
 echo '*' > "$build/.gitignore"
 cmake --build "$build" --parallel "${JOBS:-$(sysctl -n hw.ncpu)}" "$@"
 if ((run_tests)); then
-  ctest --test-dir "$build" --output-on-failure
+  ctest --test-dir "$build" --output-on-failure --no-tests=error
 fi
