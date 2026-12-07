@@ -4,7 +4,8 @@
  *  registry keeps what pin.cpp's workers ask about (titles, handles,
  *  geometry, the screens) behind a mutex, refreshed from the GUI thread.
  *  Workers never wait on the GUI thread: anything that touches a window is
- *  posted to it, and refused once the event loop has ended.
+ *  posted to it, and refused once the event loop has ended or the
+ *  application has begun to go.
  *
  *  surfaces() reports this process's pins only. Until OmaCap.app runs every
  *  request in one process (T7), a pin in another OmaCap process is not seen.
@@ -13,7 +14,9 @@
  *  NSApp.isActive, and an accessory app whose panels never activate it is
  *  almost never active. A tracking area of our own delivers them to the pin
  *  while the app is inactive, so hovering a preview shows its buttons and
- *  holds its countdown without a click. */
+ *  tooltips and holds its countdown without a click. Qt still enters the
+ *  pin under the pointer when OmaCap activates and leaves it when OmaCap
+ *  resigns; a gate on the pin's window reconciles the two. */
 #include "pin-host.hpp"
 
 #include <QCoreApplication>
@@ -27,6 +30,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 #include <QtMath>
 
 #include <algorithm>
@@ -68,8 +72,6 @@ Qt::MouseButtons pressedButtons() {
 @implementation OmaCapPinHover {
   QPointer<QWidget> _pin;
   __weak NSView *_view;
-  /// The pin heard an enter from here and no leave since.
-  BOOL _inside;
 }
 
 - (instancetype)initWithPin:(QWidget *)pin view:(NSView *)view {
@@ -82,49 +84,53 @@ Qt::MouseButtons pressedButtons() {
 
 - (void)mouseEntered:(NSEvent *)event {
   if (!NSApp.isActive)
-    [self enter:event];
+    [self send:QEvent::Enter event:event];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
   if (NSApp.isActive)
     return;
   // A pin that maps under the pointer is never entered, only moved over.
-  if (!_inside)
-    [self enter:event];
+  if (_pin && !_pin->underMouse())
+    [self send:QEvent::Enter event:event];
   [self send:QEvent::MouseMove event:event];
 }
 
 - (void)mouseExited:(NSEvent *)event {
-  // Qt loses its own leave too when the app went inactive after it entered.
-  if (!_inside && NSApp.isActive)
-    return;
-  _inside = NO;
-  [self send:QEvent::Leave event:event];
+  if (!NSApp.isActive)
+    [self send:QEvent::Leave event:event];
 }
 
-- (void)enter:(NSEvent *)event {
-  _inside = YES;
-  [self send:QEvent::Enter event:event];
-}
-
+/// Sends hover to the pin's window, where Qt's own tracking area sends it:
+/// the window's gate drops a duplicate enter or leave, and the window hands
+/// the pin a spontaneous move, which is what starts Qt's tooltip timer.
 - (void)send:(QEvent::Type)type event:(NSEvent *)event {
   QWidget *pin = _pin.data();
   NSView *view = _view;
-  if (!pin || !view || !pin->isVisible())
+  QWindow *window = pin ? pin->windowHandle() : nullptr;
+  if (!window || !view.window || !pin->isVisible())
     return;
-  const NSPoint at = [view convertPoint:event.locationInWindow fromView:nil];
+  if (type == QEvent::Leave) {
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(window, &leave);
+    return;
+  }
+  // A windowless event carries its location in screen space.
+  const NSPoint screen = event.window
+                             ? [event.window convertPointToScreen:event.locationInWindow]
+                             : event.locationInWindow;
+  const NSPoint at = [view convertPoint:[view.window convertPointFromScreen:screen] fromView:nil];
   const QPointF local(at.x, view.isFlipped ? at.y : NSHeight(view.bounds) - at.y);
-  const QPointF global = pin->mapToGlobal(local);
+  // Qt's own flip: global y runs down from the top of Qt's primary screen.
+  const QPointF global(screen.x,
+                       QGuiApplication::primaryScreen()->geometry().height() - screen.y);
   if (type == QEvent::Enter) {
     QEnterEvent enter(local, local, global);
-    QCoreApplication::sendEvent(pin, &enter);
-  } else if (type == QEvent::Leave) {
-    QEvent leave(QEvent::Leave);
-    QCoreApplication::sendEvent(pin, &leave);
+    QCoreApplication::sendEvent(window, &enter);
   } else {
     QMouseEvent move(QEvent::MouseMove, local, local, global, Qt::NoButton, pressedButtons(),
                      QGuiApplication::queryKeyboardModifiers());
-    QCoreApplication::sendEvent(pin, &move);
+    QCoreApplication::sendEvent(window, &move);
   }
 }
 @end
@@ -143,6 +149,44 @@ NSView *pinView(const QWidget &pin) {
     return nil;
   return (__bridge NSView *)reinterpret_cast<void *>(pin.internalWinId());
 }
+
+/// The pointer rests on the pin's panel: a click there would hit it, not a
+/// window above it.
+bool pointerOn(const QWidget &pin) {
+  NSWindow *window = pinView(pin).window;
+  return window.visible && [NSWindow windowNumberAtPoint:NSEvent.mouseLocation
+                                 belowWindowWithWindowNumber:0] == window.windowNumber;
+}
+
+/// Filters a pin's window, ahead of Qt's dispatch to the pin, so the pin
+/// hears one enter per leave. Qt enters the pin under the pointer when
+/// OmaCap activates and leaves it when OmaCap resigns, around the hover
+/// OmaCapPinHover delivers while OmaCap is inactive. An enter while the pin
+/// is under the mouse is a duplicate, and so is a leave while it is not. A
+/// leave while OmaCap is inactive and the pointer still rests on the pin
+/// comes from a resign, not the pointer: it would hide the controls under
+/// the pointer, so it is dropped too.
+class HoverGate final : public QObject {
+public:
+  /// Owned by `window`, which the pin owns.
+  HoverGate(QWidget &pin, QWindow &window) : QObject(&window), pin_(pin) {}
+
+protected:
+  bool eventFilter(QObject *, QEvent *event) override {
+    // WA_UnderMouse follows the enters and leaves the pin itself has had.
+    switch (event->type()) {
+    case QEvent::Enter:
+      return pin_.underMouse();
+    case QEvent::Leave:
+      return !pin_.underMouse() || (!NSApp.isActive && pointerOn(pin_));
+    default:
+      return false;
+    }
+  }
+
+private:
+  QWidget &pin_;
+};
 
 /// Floats the pin's panel over every app, Space and full-screen app, without
 /// ever activating OmaCap. Qt resets some of this when it recreates the
@@ -178,9 +222,13 @@ void configurePanel(QWidget &pin) {
     qWarning("omacap: could not float pin window: %s", exception.reason.UTF8String);
   }
 
+  // Once per view, which Qt replaces when it recreates the native window. A
+  // QWindow kept across that gets a second gate, which decides as the first.
   static const void *const hoverKey = &hoverKey;
   if (objc_getAssociatedObject(view, hoverKey))
     return;
+  if (QWindow *qtWindow = pin.windowHandle())
+    qtWindow->installEventFilter(new HoverGate(pin, *qtWindow));
   // The area holds its owner weakly; the view keeps the owner alive.
   OmaCapPinHover *hover = [[OmaCapPinHover alloc] initWithPin:&pin view:view];
   objc_setAssociatedObject(view, hoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -208,8 +256,9 @@ struct Registry {
   /// Where GUI work is posted. Null before the first pin and once the
   /// application is gone.
   UiHost *host = nullptr;
-  /// The event loop has ended, so posted work would never run.
-  bool quitting = false;
+  /// Posted work would never run: the event loop has ended, or the
+  /// application has begun to go and its event dispatcher with it.
+  bool closed = false;
   int nextHandle = 0;
   QVector<Entry> pins;
   /// The primary screen first.
@@ -307,6 +356,14 @@ private:
   QHash<QString, QPointer<QWidget>> pins_;
 };
 
+/// Refuses posted work from now on. Under the lock, so a post in flight
+/// finishes first.
+void closeRegistry() {
+  Registry &shared = registry();
+  const std::scoped_lock lock(shared.mutex);
+  shared.closed = true;
+}
+
 /// The GUI thread's host, made with the first pin. GUI thread only.
 UiHost &ensureHost() {
   Registry &shared = registry();
@@ -316,12 +373,13 @@ UiHost &ensureHost() {
       return *shared.host;
   }
   auto *host = new UiHost;
-  // One event loop per process: once it ends, nothing posted would run.
-  QObject::connect(qApp, &QCoreApplication::aboutToQuit, host, [] {
-    Registry &shared = registry();
-    const std::scoped_lock lock(shared.mutex);
-    shared.quitting = true;
-  });
+  // One event loop per process: once exec() returns, nothing posted would
+  // run. An application that never calls exec() has no aboutToQuit, and
+  // its event dispatcher goes before the host does; ~QApplication runs post
+  // routines first of all, so one closes the registry ahead of the
+  // dispatcher whichever way the application ends.
+  QObject::connect(qApp, &QCoreApplication::aboutToQuit, host, closeRegistry);
+  qAddPostRoutine(closeRegistry);
   QObject::connect(host, &QObject::destroyed, [] {
     Registry &shared = registry();
     const std::scoped_lock lock(shared.mutex);
@@ -348,15 +406,16 @@ UiHost &ensureHost() {
   const std::scoped_lock lock(shared.mutex);
   shared.host = host;
   // A new host means a new application, whose loop has yet to run.
-  shared.quitting = false;
+  shared.closed = false;
   return *host;
 }
 
 /// Queues `work` for the GUI thread, or refuses once nothing would run it.
-/// The caller holds the registry's lock, which keeps the host alive.
+/// The caller holds the registry's lock, which keeps the host and the event
+/// dispatcher alive: closeRegistry() waits for it.
 template <typename Work>
 bool postLocked(Registry &shared, Work &&work) {
-  if (!shared.host || shared.quitting)
+  if (!shared.host || shared.closed)
     return false;
   QMetaObject::invokeMethod(
       shared.host, [host = shared.host, work = std::forward<Work>(work)] { work(*host); },
@@ -421,7 +480,7 @@ bool adopt(const Surface &pin) {
   Registry &shared = registry();
   const std::scoped_lock lock(shared.mutex);
   const Entry *entry = shared.find(pin.handle);
-  return entry && entry->visible && shared.host && !shared.quitting;
+  return entry && entry->visible && shared.host && !shared.closed;
 }
 
 QVector<Surface> surfaces() {
