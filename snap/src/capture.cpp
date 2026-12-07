@@ -1215,7 +1215,15 @@ bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
     return false;
 
   if (mode == QuickOutputMode::Copy || mode == QuickOutputMode::Both) {
-    if (stopped() || !copyPngFileToClipboard(path, error)) {
+    StartupTimingScope timing("copy PNG to clipboard");
+    // Read the staged bytes before the last check, so a cancel that lands
+    // mid-read still keeps this capture off the clipboard.
+    QFile staged(path);
+    const QByteArray png =
+        staged.open(QIODevice::ReadOnly) ? staged.readAll() : QByteArray();
+    if (png.isEmpty())
+      error = QStringLiteral("Could not read screenshot snapshot: %1").arg(path);
+    if (png.isEmpty() || stopped() || !copyPngToClipboard(png, error)) {
       QFile::remove(path);
       return false;
     }
