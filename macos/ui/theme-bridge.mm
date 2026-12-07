@@ -2,9 +2,10 @@
  *  the bridge writes one: a colors.toml in OmaCap's own theme directory,
  *  made from the system's appearance and accent colour. chrome-theme.cpp
  *  reads and watches it as it does an Omarchy theme, so a rewrite here
- *  repaints every open window. Off Cocoa (the offscreen platform, as in the
- *  checks) there is no system to follow and the dark palette is written
- *  once. */
+ *  repaints every open window. A theme directory that is not this user's
+ *  own private one gets nothing written into it, and the chrome keeps its
+ *  built-in colours. Off Cocoa (the offscreen platform, as in the checks)
+ *  there is no system to follow and the dark palette is written once. */
 #include "theme-bridge.hpp"
 
 #include "capture.hpp"
@@ -66,19 +67,6 @@ qreal contrast(const QColor &a, const QColor &b) {
   return std::max(first, second) / std::min(first, second);
 }
 
-/// `accent`, moved away from `surface` until it stands out from it: yellow
-/// on the light surface, or graphite on either, would otherwise be lost.
-/// Towards white on the dark surface and black on the light one, a tenth of
-/// the way at a time, so the hue holds as long as it can.
-QColor readableAccent(QColor accent, const QColor &surface, bool dark) {
-  accent.setAlpha(255);
-  const int target = dark ? 255 : 0;
-  const auto toward = [target](int channel) { return channel + qRound((target - channel) * 0.1); };
-  for (int step = 0; step < 48 && contrast(accent, surface) < kAccentContrast; ++step)
-    accent.setRgb(toward(accent.red()), toward(accent.green()), toward(accent.blue()));
-  return accent;
-}
-
 /// The theme file for `appearance`: every key chrome-theme.cpp reads, so
 /// nothing is left to its fallbacks. Dark is charcoal with light ink, light
 /// is near-white with dark ink; both take the accent for the selection, the
@@ -106,9 +94,10 @@ QByteArray themeToml(const Appearance &appearance) {
                                 "#ffffff", "0.96",    "0.04",    "0.14",    "0.09",
                                 "0.24",    "0.14",    "0.16"};
   const Tones &tones = appearance.dark ? kDark : kLight;
-  const QColor accent =
-      readableAccent(appearance.accent, QColor(QLatin1StringView(tones.background)),
-                     appearance.dark);
+  // Yellow on the light surface, or graphite on either, would otherwise be
+  // lost.
+  const QColor accent = readableOn(appearance.accent, QColor(QLatin1StringView(tones.background)),
+                                   kAccentContrast);
 
   QByteArray toml;
   // A colour or a name is quoted; an opacity is a bare number.
@@ -179,6 +168,26 @@ Appearance systemAppearance() {
                                  static_cast<float>(accent.blueComponent))};
 }
 
+/// OmaCap's theme directory, made if it is not there; empty, with the reason
+/// logged, when there is none to trust. Private from OmaCap's own directory
+/// down, as the runtime directory is: ensurePrivateDirectory() refuses a
+/// link, or another user's directory, only at the last name, and one at
+/// `omacap` would put the theme wherever it points.
+QString privateThemeDirectory() {
+  const QString root = platformStateRoot();
+  if (root.isEmpty()) {
+    qWarning("No state directory for OmaCap's theme");
+    return {};
+  }
+  const QString state = QDir(root).filePath(QStringLiteral("omacap"));
+  const QString directory = QDir(state).filePath(QStringLiteral("theme"));
+  if (ensurePrivateDirectory(state) && ensurePrivateDirectory(directory))
+    return directory;
+  qWarning("OmaCap's theme directory %s is not a private directory of this user's own",
+           qUtf8Printable(directory));
+  return {};
+}
+
 /// Replaces `directory`/colors.toml with `bytes` in one step, so the watcher
 /// never reads half a file. Nothing is followed: the directory must be a
 /// directory, the temporary file is made new, and the rename replaces a link
@@ -188,11 +197,11 @@ bool writeThemeFile(const QString &directory, const QByteArray &bytes) {
                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (folder < 0)
     return false;
-  static constexpr char kTemporary[] = ".colors.toml.new";
-  // One left by an OmaCap that died mid-write.
-  ::unlinkat(folder, kTemporary, 0);
-  const int file = ::openat(folder, kTemporary,
-                            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  // A name no other write has: two OmaCaps sharing a state directory would
+  // otherwise unlink, or rename into place, each other's unfinished file.
+  // Made new and 0600, or not at all.
+  char temporary[] = ".colors.toml.XXXXXX";
+  const int file = ::mkostempsat_np(folder, temporary, 0, O_CLOEXEC);
   bool written = file >= 0;
   for (qsizetype done = 0; written && done < bytes.size();) {
     const ssize_t count = ::write(file, bytes.constData() + done, size_t(bytes.size() - done));
@@ -201,11 +210,12 @@ bool writeThemeFile(const QString &directory, const QByteArray &bytes) {
     written = count > 0;
     done += std::max<ssize_t>(count, 0);
   }
-  if (file >= 0)
+  if (file >= 0) {
     written = ::close(file) == 0 && written;
-  written = written && ::renameat(folder, kTemporary, folder, "colors.toml") == 0;
-  if (!written && file >= 0)
-    ::unlinkat(folder, kTemporary, 0);
+    written = written && ::renameat(folder, temporary, folder, "colors.toml") == 0;
+    if (!written)
+      ::unlinkat(folder, temporary, 0);
+  }
   ::close(folder);
   return written;
 }
@@ -282,11 +292,12 @@ bool writeThemeFile(const QString &directory, const QByteArray &bytes) {
 
 namespace {
 
-/// Keeps `directory`/colors.toml in step with the system. The application
-/// owns it, so it stops with the application whichever way that ends.
+/// Keeps the theme directory's colors.toml in step with the system. The
+/// application owns it, so it stops with the application whichever way that
+/// ends.
 class ThemeBridge final : public QObject {
 public:
-  explicit ThemeBridge(QString directory) : QObject(qApp), directory_(std::move(directory)) {
+  ThemeBridge() : QObject(qApp) {
     settle_.setSingleShot(true);
     settle_.setInterval(kSettleMs);
     QObject::connect(&settle_, &QTimer::timeout, this, [this] { write(); });
@@ -312,13 +323,16 @@ private:
     const Appearance appearance = systemAppearance();
     if (written_ && appearance == shown_)
       return;
-    written_ = writeThemeFile(directory_, themeToml(appearance));
+    // Asked before every write, not only the first: the directory may have
+    // been removed or replaced since, and nothing goes into one that is not
+    // OmaCap's own.
+    const QString directory = privateThemeDirectory();
+    written_ = !directory.isEmpty() && writeThemeFile(directory, themeToml(appearance));
     shown_ = appearance;
     if (!written_)
-      qWarning("Could not write OmaCap's theme to %s", qUtf8Printable(directory_));
+      qWarning("Could not write OmaCap's theme");
   }
 
-  QString directory_;
   QTimer settle_;
   Appearance shown_;
   bool written_ = false;
@@ -327,21 +341,35 @@ private:
 
 } // namespace
 
+QColor readableOn(QColor color, const QColor &surface, qreal least) {
+  color.setAlpha(255);
+  QColor opaque = surface;
+  opaque.setAlpha(255);
+  const bool dark = contrast(Qt::white, opaque) >= contrast(Qt::black, opaque);
+  const int target = dark ? 255 : 0;
+  // What shows through a translucent surface is not known, so it is taken
+  // over what leaves `color` least: white behind a dark one, black behind a
+  // light one.
+  const qreal alpha = surface.alphaF();
+  const auto under = [alpha, target](int channel) {
+    return qRound(channel * alpha + target * (1 - alpha));
+  };
+  const QColor flat(under(surface.red()), under(surface.green()), under(surface.blue()));
+  const auto toward = [target](int channel) { return channel + qRound((target - channel) * 0.1); };
+  for (int step = 0; step < 48 && contrast(color, flat) < least; ++step)
+    color.setRgb(toward(color.red()), toward(color.green()), toward(color.blue()));
+  return color;
+}
+
 void startMacThemeBridge() {
-  const QString root = platformStateRoot();
-  if (root.isEmpty()) {
-    // Nowhere to keep a theme: the chrome's built-in colours.
-    qWarning("No state directory for OmaCap's theme");
-    initializeChromeTheme();
+  const QString directory = privateThemeDirectory();
+  if (directory.isEmpty()) {
+    // Closed: no file written, no notification heard, no directory read or
+    // watched. The chrome's built-in colours.
+    initializeChromeTheme({});
     return;
   }
-  // Private from OmaCap's own directory down, as the runtime directory is:
-  // a link at either name would put the theme wherever it points.
-  const QString state = QDir(root).filePath(QStringLiteral("omacap"));
-  const QString directory = QDir(state).filePath(QStringLiteral("theme"));
-  if (!ensurePrivateDirectory(state) || !ensurePrivateDirectory(directory))
-    qWarning("Could not make OmaCap's theme directory %s", qUtf8Printable(directory));
   // The file first, so the chrome's first read finds the palette.
-  new ThemeBridge(directory);
+  new ThemeBridge;
   initializeChromeTheme(directory);
 }

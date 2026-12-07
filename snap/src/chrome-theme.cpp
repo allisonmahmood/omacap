@@ -410,7 +410,11 @@ ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
       emit changed();
     }
   });
-  reload();
+  // No directory is no theme. As a path it would name the working
+  // directory: whatever colors.toml is there read and watched, and read
+  // again without end, since the empty parent never becomes a watch.
+  if (!directory_.isEmpty())
+    reload();
 }
 
 void ChromeThemeWatcher::reload() {

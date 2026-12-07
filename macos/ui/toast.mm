@@ -8,14 +8,16 @@
  *  Output workers send notifications too, some after main() has returned.
  *  They never touch the application: a gate, opened when the application is
  *  made and shut when it begins to go, holds the one object they may post
- *  to. Off Cocoa (the offscreen platform, as in the checks) the gate stays
- *  shut and messages go to the log. */
+ *  to. The toast goes as the gate shuts: it has no parent, and must not
+ *  outlive the application. Off Cocoa (the offscreen platform, as in the
+ *  checks) the gate stays shut and messages go to the log. */
 #include "toast.hpp"
 
 #include "capture.hpp"
 #include "chrome-theme.hpp"
 #include "overlay-chrome.hpp"
 #include "platform.hpp"
+#include "theme-bridge.hpp"
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -61,6 +63,9 @@ constexpr int kTextWidth = 320;
 /// stands from the menu bar and the screen's edge.
 constexpr int kShadow = 14;
 constexpr qreal kRadius = 12;
+/// The least the action's words may stand out from the card: WCAG AA for
+/// text. The accent itself need only pass as a mark (theme-bridge.mm).
+constexpr qreal kTextContrast = 4.5;
 
 bool onCocoa() { return QGuiApplication::platformName() == QLatin1StringView("cocoa"); }
 
@@ -153,7 +158,7 @@ protected:
     painter.drawText(text, Qt::TextWordWrap, message_);
     if (!imagePath_.isEmpty()) {
       painter.setFont(chromeFont(13, true));
-      painter.setPen(theme.accent);
+      painter.setPen(readableOn(theme.accent, theme.toastBackground, kTextContrast));
       painter.drawText(card.adjusted(0, 0, -kPadding, 0), Qt::AlignRight | Qt::AlignVCenter,
                        kAction);
     }
@@ -233,12 +238,28 @@ Gate &gate() {
   return *shared;
 }
 
-/// Refuses toasts from now on. Under the lock, so a post in flight finishes
-/// first.
-void closeGate() {
+/// The one toast, made when the first is shown. It has no parent, and
+/// ~QApplication destroys such a widget's window but leaves the widget, so
+/// closeGate() deletes it.
+QPointer<Toast> toast;
+
+/// Whether a toast may be shown: there is an application, on Cocoa, that
+/// has not begun to go.
+bool gateOpen() {
   Gate &shared = gate();
   const std::scoped_lock lock(shared.mutex);
-  shared.receiver = nullptr;
+  return shared.receiver != nullptr;
+}
+
+/// Refuses toasts from now on, and deletes the one there is. Under the lock,
+/// so a post in flight finishes first. GUI thread; safe to run again.
+void closeGate() {
+  {
+    Gate &shared = gate();
+    const std::scoped_lock lock(shared.mutex);
+    shared.receiver = nullptr;
+  }
+  delete toast.data();
 }
 
 /// Runs as each application is made, on its thread, once the platform is
@@ -250,7 +271,8 @@ void openGate() {
   // One event loop per process: once exec() returns, nothing posted would
   // run. An application that never calls exec() has no aboutToQuit, and
   // ~QApplication runs post routines first of all, so one shuts the gate
-  // ahead of the event dispatcher whichever way the application ends.
+  // ahead of the event dispatcher, and deletes the toast ahead of the
+  // windows, whichever way the application ends.
   QObject::connect(qApp, &QCoreApplication::aboutToQuit, receiver, closeGate);
   qAddPostRoutine(closeGate);
   Gate &shared = gate();
@@ -277,16 +299,13 @@ bool postToast(const QString &message, const QString &imagePath) {
 } // namespace
 
 void showToast(const QString &message, const QString &imagePath) {
-  if (!onCocoa() || QCoreApplication::closingDown()) {
+  // Shut, a toast made now would have nothing left to delete it.
+  if (!gateOpen()) {
     qInfo().noquote() << message;
     return;
   }
-  static QPointer<Toast> toast;
-  if (!toast) {
+  if (!toast)
     toast = new Toast;
-    // Down with the event loop; the application deletes it.
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, toast, [] { toast->hide(); });
-  }
   toast->present(message, imagePath);
 }
 

@@ -126,6 +126,32 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
     return false;
   }
 
+  // No directory is no theme: the built-in colours, with nothing read,
+  // watched or retried. A watcher that took the empty path for the working
+  // directory would reload without end, Qt warning of the empty watch on
+  // every pass.
+  {
+    static int logged;
+    logged = 0;
+    const QtMessageHandler handler = qInstallMessageHandler(
+        [](QtMsgType, const QMessageLogContext &, const QString &) {
+          ++logged;
+        });
+    const QString elsewhere = QDir::currentPath();
+    QDir::setCurrent(themeDir);
+    const ChromeThemeWatcher none{QString()};
+    QTest::qWait(150);
+    QDir::setCurrent(elsewhere);
+    qInstallMessageHandler(handler);
+    if (logged != 0 || none.theme() != ChromeTheme()) {
+      error = QStringLiteral(
+                  "A theme watcher with no directory logged %1 message(s) "
+                  "instead of keeping the built-in colours untouched")
+                  .arg(logged);
+      return false;
+    }
+  }
+
   // Main starts this loader once. UI paint calls only read its completed value.
   initializeChromeTheme(themeDir);
   if (!waitFor([&] { return chromeTheme() == simple; })) {

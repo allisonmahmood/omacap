@@ -208,6 +208,17 @@ Qt::Key pressedKey(const QKeyEvent &event) {
   return found != kAnsiKeys.end() ? found->key : named;
 }
 
+/// Whether `event`, a press of `key`, came from the numeric keypad. Its
+/// keys are named as the main keyboard's are (the 4 there is Qt::Key_4 too)
+/// and sit at positions a shortcut is not registered by, so one recorded
+/// from the keypad would answer to the main keyboard's key instead. Qt marks
+/// the arrow keys as the keypad's as well on macOS; those are their own.
+bool onKeypad(const QKeyEvent &event, Qt::Key key) {
+  const bool arrow =
+      key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+  return (event.modifiers() & Qt::KeypadModifier) && !arrow;
+}
+
 /// The modifier `key` is, or none.
 Qt::KeyboardModifier modifierOf(Qt::Key key) {
   switch (key) {
@@ -243,9 +254,10 @@ QFont keyCapFont(const QString &text, int pixelSize) {
 }
 
 /// The card on which the user presses a new capture shortcut. A chord is a
-/// key with ⌘, ⌥ or ⌃, or a function key alone; Esc leaves the shortcut as
-/// it is and ⌫ removes it. Closes once `choose` takes a chord, and when the
-/// user turns to something else. GUI thread.
+/// key with ⌘, ⌥ or ⌃, or a function key alone, and never a key of the
+/// numeric keypad; Esc leaves the shortcut as it is and ⌫ removes it. Closes
+/// once `choose` takes a chord, and when the user turns to something else.
+/// GUI thread.
 class ShortcutRecorder final : public QWidget {
 public:
   /// `choose` is asked to take each chord pressed; false keeps the card up,
@@ -309,6 +321,11 @@ protected:
       return;
     }
     const QKeySequence chord(QKeyCombination(modifiers, key));
+    // Said before a missing modifier is: adding one would not help.
+    if (onKeypad(*event, key)) {
+      refuse(chord, u"Use the number row, not the keypad"_s);
+      return;
+    }
     // What app-host.mm can register: anything else would take ordinary
     // typing from every app.
     const bool function = key >= Qt::Key_F1 && key <= Qt::Key_F20;

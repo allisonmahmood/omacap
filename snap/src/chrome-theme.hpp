@@ -67,7 +67,8 @@ struct ChromeTheme {
 [[nodiscard]] const ChromeTheme &chromeTheme();
 [[nodiscard]] QColor chromeAlpha(QColor color, int alpha);
 /// Called once by main; workers load the palette and watch live theme changes.
-/// An explicit directory also allows isolated theme integration tests.
+/// An explicit directory also allows isolated theme integration tests. An
+/// empty one is no theme: the built-in colours, nothing read or watched.
 void initializeChromeTheme(const QString &directory = chromeThemeDirectory());
 
 class ChromeThemeWatcher final : public QObject {

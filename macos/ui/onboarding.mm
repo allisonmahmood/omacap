@@ -3,7 +3,8 @@
  *  moment it is allowed. It floats, so its steps stay readable beside System
  *  Settings, and it is drawn in the chrome's colours under a title bar that
  *  takes them too. While it is up, and only then, it asks once a second
- *  whether the permission came. Off Cocoa (the offscreen platform, as in the
+ *  whether the permission came. It has no parent, so it is deleted as the
+ *  application begins to go. Off Cocoa (the offscreen platform, as in the
  *  checks) there is no one to ask and no window. */
 #include "onboarding.hpp"
 
@@ -398,6 +399,22 @@ private:
 };
 
 QPointer<OnboardingWindow> window;
+
+/// Deletes the window, if it is up. GUI thread; safe to run again.
+void deleteWindow() { delete window.data(); }
+
+/// Runs as each application is made, on its thread, once the platform is
+/// known. ~QApplication destroys a parentless widget's window but leaves the
+/// widget, so the window goes first: with the event loop, and in a post
+/// routine (~QApplication runs those first of all) for an application that
+/// ends without having run one, or shows the window after its loop is gone.
+void deleteWindowWithApplication() {
+  if (!onCocoa())
+    return;
+  QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, deleteWindow);
+  qAddPostRoutine(deleteWindow);
+}
+Q_COREAPP_STARTUP_FUNCTION(deleteWindowWithApplication)
 
 } // namespace
 
