@@ -1169,20 +1169,29 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
 }
 
 bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
-                 const QSize &logicalSize) {
+                 const QSize &logicalSize,
+                 const std::function<bool()> &cancelled) {
   if (image.isNull() || mode == QuickOutputMode::None ||
       mode == QuickOutputMode::CopyAndPreview) {
     error = QStringLiteral("Could not prepare screenshot snapshot");
     return false;
   }
+  const auto stopped = [&cancelled, &error] {
+    if (!cancelled || !cancelled())
+      return false;
+    error = QStringLiteral("The capture was cancelled");
+    return true;
+  };
   OperationLog log;
   log.previewSize = logicalSize.isEmpty() ? image.size() : logicalSize;
   setPngLogicalSize(image, log.previewSize);
+  if (stopped())
+    return false;
   QString recentError;
   if (!recordRecentSnap(image, log, image, recentError))
     qWarning().noquote() << recentError;
   if (mode == QuickOutputMode::Copy) {
-    if (!copyImageToClipboard(image, error))
+    if (stopped() || !copyImageToClipboard(image, error))
       return false;
     sendCaptureNotification(QStringLiteral("Screenshot copied to clipboard"));
     return true;
@@ -1192,12 +1201,16 @@ bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
     return false;
 
   if (mode == QuickOutputMode::Copy || mode == QuickOutputMode::Both) {
-    if (!copyPngFileToClipboard(path, error)) {
+    if (stopped() || !copyPngFileToClipboard(path, error)) {
       QFile::remove(path);
       return false;
     }
   }
   if (mode == QuickOutputMode::Save || mode == QuickOutputMode::Both) {
+    if (stopped()) {
+      QFile::remove(path);
+      return false;
+    }
     const QString saved = moveSnapshotToScreenshots(path, error);
     if (saved.isEmpty())
       return false;

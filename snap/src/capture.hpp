@@ -298,8 +298,12 @@ void describeFileCapture(CaptureData &capture, QImage image,
 [[nodiscard]] bool loadClipboardImage(QImage &image, QString &error);
 [[nodiscard]] bool copyPngFileToClipboard(const QString &path, QString &error);
 [[nodiscard]] bool copyImageToClipboard(const QImage &image, QString &error);
+/** Copies and/or saves a capture without the editor. `cancelled`, asked
+ *  before each write (recents, clipboard, Screenshots), stops the rest once
+ *  it says yes, for a host whose request was superseded meanwhile. */
 [[nodiscard]] bool quickOutput(QImage image, QuickOutputMode mode,
-                               QString &error, const QSize &logicalSize = {});
+                               QString &error, const QSize &logicalSize = {},
+                               const std::function<bool()> &cancelled = {});
 [[nodiscard]] bool copyTextToClipboard(const QString &text, QString &error);
 /** Paints one annotation. `arrowDisplayScale` affects only the on-screen tail
  *  legibility floor for Standard/Pointy arrows; exports use the default 1.0. */
