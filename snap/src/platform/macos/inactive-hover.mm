@@ -43,18 +43,25 @@ NSView *nativeView(const QWidget &widget) {
   return (__bridge NSView *)reinterpret_cast<void *>(widget.internalWinId());
 }
 
-/// The pointer rests on the widget's window: a click there would hit it,
-/// not a window above it.
+/// The pointer rests on the widget's view: a click there would hit the
+/// view, not a window above it or its window's title bar, which the view's
+/// tracking area does not cover.
 bool pointerOn(const QWidget &widget) {
-  NSWindow *window = nativeView(widget).window;
-  return window.visible && [NSWindow windowNumberAtPoint:NSEvent.mouseLocation
-                                 belowWindowWithWindowNumber:0] == window.windowNumber;
+  NSView *view = nativeView(widget);
+  NSWindow *window = view.window;
+  if (!window.visible)
+    return false;
+  const NSPoint screen = NSEvent.mouseLocation;
+  return [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0] ==
+             window.windowNumber &&
+         [view mouse:[view convertPoint:[window convertPointFromScreen:screen] fromView:nil]
+              inRect:view.bounds];
 }
 
 /// Filters the widget's window, ahead of Qt's dispatch to the widget, so
 /// the widget hears one enter per leave. An enter while the widget is under
 /// the mouse is a duplicate, and so is a leave while it is not. A leave
-/// while the pointer still rests on the window comes from OmaCap resigning,
+/// while the pointer still rests on the view comes from OmaCap resigning,
 /// not the pointer: it would drop the hover under the pointer, so it is
 /// dropped too. That holds whether or not OmaCap is active again by the
 /// time Qt delivers it.
@@ -91,8 +98,8 @@ private:
 @implementation OmaCapInactiveHover {
   QPointer<QWidget> _widget;
   __weak NSView *_view;
-  /// The cursor this last showed, until the pointer leaves.
-  NSCursor *_shown;
+  /// This has set the cursor since the pointer last left.
+  BOOL _shown;
 }
 
 - (instancetype)initWithWidget:(QWidget *)widget view:(NSView *)view {
@@ -126,23 +133,22 @@ private:
     return;
   [self send:QEvent::Leave event:event];
   // As AppKit does for the active app when the pointer leaves a cursor area.
-  if (_shown && _shown != NSCursor.arrowCursor)
+  if (_shown)
     [NSCursor.arrowCursor set];
-  _shown = nil;
+  _shown = NO;
 }
 
 /// Shows the cursor the window asked for, as Qt's cursorUpdate: does while
-/// OmaCap is active. Qt keeps none for the arrow.
+/// OmaCap is active. Qt keeps none for the arrow. Sets it on every move:
+/// NSCursor.currentCursor is OmaCap's own, not the one on screen, which the
+/// active app may have changed since.
 - (void)showCursor {
   NSView *view = _view;
   if (!_widget || !_widget->isVisible() || ![view respondsToSelector:@selector(cursor)])
     return;
   NSCursor *cursor = ((id<OmaCapQtViewCursor>)view).cursor;
-  if (!cursor)
-    cursor = NSCursor.arrowCursor;
-  if (NSCursor.currentCursor != cursor)
-    [cursor set];
-  _shown = cursor;
+  [(cursor ? cursor : NSCursor.arrowCursor) set];
+  _shown = YES;
 }
 
 /// Sends hover to the widget's window, where Qt's own tracking area sends

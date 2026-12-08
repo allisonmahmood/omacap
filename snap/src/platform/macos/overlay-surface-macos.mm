@@ -134,7 +134,9 @@ void presentChooser(QWidget &dialog) {
 /// colour and image. Asks again to activate OmaCap when the user clicks one,
 /// as Watcher does for the overlay: a native alert a chooser opens in turn,
 /// such as Save As asking before it replaces a file, takes the keyboard only
-/// once OmaCap is active. Filters the application.
+/// once OmaCap is active. Qt shows that question natively whatever the file
+/// dialog's DontUseNativeDialog, so it never reaches this filter. Filters the
+/// application.
 class ChooserWatch final : public QObject {
 public:
   bool eventFilter(QObject *watched, QEvent *event) override {
