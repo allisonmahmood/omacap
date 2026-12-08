@@ -2,7 +2,15 @@
  *  restyled as a borderless sRGB window above the menu bar, the notch and
  *  fullscreen Spaces. Also overlay-dismissal.hpp's dismissActiveOverlay():
  *  the overlay runs in OmaCap.app's own process, so a pin reaches it
- *  directly instead of over a socket. */
+ *  directly instead of over a socket.
+ *
+ *  Since macOS 14, activating an app is a request the system may turn down,
+ *  as it can for a menu bar app like OmaCap, and a window of an app that is
+ *  not active never becomes key: Escape and every other key went to the app
+ *  underneath. So the overlay is a panel that does not activate its app, as
+ *  the pins are, and takes the keyboard whether or not OmaCap activates.
+ *  OmaCap still asks to, as Qt 6.12 delivers pointer motion, enter, leave
+ *  and cursor updates only to the active app. */
 #include "overlay-surface.hpp"
 
 #include "overlay-dismissal.hpp"
@@ -25,18 +33,29 @@
 
 #import <AppKit/AppKit.h>
 
+// AppKit tells the window server a panel must not activate its app only when
+// NSWindowStyleMaskNonactivatingPanel is there at creation. Qt creates the
+// panel without it, and adding it later leaves the panel activating
+// (pin-host-macos.mm does the same).
+@interface NSWindow (OmaCapOverlayActivation)
+- (void)_setPreventsActivation:(BOOL)prevents;
+@end
+
 namespace {
 /// Whether Qt draws through AppKit. The offscreen platform's window ids are
 /// not views, and it has no NSApp to activate.
 bool onCocoa() { return QGuiApplication::platformName() == QLatin1String("cocoa"); }
 
-/// The NSWindow behind `widget`, once Qt has made it; nil off Cocoa.
-NSWindow *nativeWindow(const QWidget *widget) {
+/// Qt's view for `widget`, once Qt has made it; nil off Cocoa.
+NSView *nativeView(const QWidget *widget) {
   if (!widget || !onCocoa())
     return nil;
   const WId id = widget->internalWinId();
-  return id ? ((__bridge NSView *)reinterpret_cast<void *>(id)).window : nil;
+  return id ? (__bridge NSView *)reinterpret_cast<void *>(id) : nil;
 }
+
+/// The NSWindow behind `widget`, once Qt has made it; nil off Cocoa.
+NSWindow *nativeWindow(const QWidget *widget) { return nativeView(widget).window; }
 
 /// The NSScreen showing `screen`. Qt's screen geometry has its origin at the
 /// primary display's top left, AppKit's at its bottom left.
@@ -62,17 +81,24 @@ QList<QPointer<QWidget>> &liveOverlays() {
   return overlays;
 }
 
-/// Restyles the window after Qt shows it: Qt's Cocoa plugin sets the level
-/// and collection behavior from the widget's flags as it orders the window
-/// in, over ours.
-class ShowWatcher final : public QObject {
+/// Watches the widget and its window. Restyles the window after Qt shows it:
+/// Qt's Cocoa plugin sets the level and collection behavior from the
+/// widget's flags as it orders the window in, over ours. And asks again to
+/// activate OmaCap when the user clicks the overlay while it is inactive,
+/// which a click on a non-activating panel does not do by itself.
+class Watcher final : public QObject {
 public:
-  explicit ShowWatcher(std::function<void()> refresh) : refresh_(std::move(refresh)) {}
+  explicit Watcher(std::function<void()> refresh) : refresh_(std::move(refresh)) {}
 
   bool eventFilter(QObject *watched, QEvent *event) override {
-    // QShowEvent arrives before the native window is ordered in.
-    if (event->type() == QEvent::Show)
+    // The widget's QShowEvent arrives before the native window is ordered in.
+    if (event->type() == QEvent::Show && watched->isWidgetType())
       QTimer::singleShot(0, this, refresh_);
+    // The window's, whichever widget the click is for. Not keys: Escape
+    // closes the overlay, and an activation landing after it would leave
+    // OmaCap in front with nothing to type into.
+    else if (event->type() == QEvent::MouseButtonPress && onCocoa() && !NSApp.active)
+      [NSApp activate];
     return QObject::eventFilter(watched, event);
   }
 
@@ -95,7 +121,7 @@ struct OverlaySurface::State {
   /// the keyboard back when the last of them goes.
   NSRunningApplication *previous = nil;
   /// Declared last, so it goes first: its callbacks reach into this state.
-  std::unique_ptr<ShowWatcher> watcher;
+  std::unique_ptr<Watcher> watcher;
 
   /// Gives the window the overlay's role. Idempotent, so it runs whenever Qt
   /// may have changed the window.
@@ -107,6 +133,11 @@ struct OverlaySurface::State {
     window.backgroundColor = NSColor.clearColor;
     window.hasShadow = NO;
     window.hidesOnDeactivate = NO;
+    if ([window isKindOfClass:NSPanel.class] &&
+        !(window.styleMask & NSWindowStyleMaskNonactivatingPanel))
+      window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+    if ([window respondsToSelector:@selector(_setPreventsActivation:)])
+      [window _setPreventsActivation:YES];
     window.animationBehavior = NSWindowAnimationBehaviorNone;
     // Frozen captures are sRGB; a Display P3 window would shift their colors.
     window.colorSpace = NSColorSpace.sRGBColorSpace;
@@ -135,23 +166,29 @@ struct OverlaySurface::State {
 
   /// Hands the visible overlay the keyboard as `keyboard` says.
   void present() const {
-    NSWindow *window = nativeWindow(widget);
+    NSView *view = nativeView(widget);
+    NSWindow *window = view.window;
     if (!window || !widget->isVisible())
       return;
     switch (keyboard) {
     case Keyboard::Exclusive:
-      // OmaCap is a menu bar app that is rarely in front: without
-      // activating, the picker's keys would go to the app underneath.
+      // Key whether or not macOS lets OmaCap activate (the file comment), as
+      // pinhost::focus() does. Qt makes its view the first responder only in
+      // activateWindow(); without that, a key reaches the window itself,
+      // which drops it.
       [NSApp activate];
+      [window makeFirstResponder:view];
       [window makeKeyAndOrderFront:nil];
       return;
     case Keyboard::OnDemand:
       [window orderFrontRegardless];
       return;
     case Keyboard::None:
-      // A chooser of OmaCap's takes the keyboard next. Ordered out and back
-      // in, the overlay stops being key now, while OmaCap stays the active
-      // app: Qt makes the chooser key but never activates the app for it.
+      // A chooser of OmaCap's takes the keyboard next, which it gets only
+      // while OmaCap is active: Qt makes it key but never activates the app
+      // for it. The user just asked for it, so ask now. Ordered out and back
+      // in, the overlay stops being key now.
+      [NSApp activate];
       if (window.isKeyWindow) {
         [window orderOut:nil];
         [window orderFrontRegardless];
@@ -193,8 +230,11 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
   if (!widget.isWindow())
     return nullptr;
   // Before the native window exists: changing flags afterwards recreates it.
-  if (!widget.windowFlags().testFlag(Qt::FramelessWindowHint))
-    widget.setWindowFlag(Qt::FramelessWindowHint);
+  // A tool window is an NSPanel, the kind that can be key without OmaCap
+  // being the active app.
+  const Qt::WindowFlags flags = widget.windowFlags() | Qt::Tool | Qt::FramelessWindowHint;
+  if (widget.windowFlags() != flags)
+    widget.setWindowFlags(flags);
   widget.winId();
   QWindow *window = widget.windowHandle();
   if (!window)
@@ -220,8 +260,9 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
     state.restyle();
     state.present();
   };
-  state.watcher = std::make_unique<ShowWatcher>(refresh);
+  state.watcher = std::make_unique<Watcher>(refresh);
   widget.installEventFilter(state.watcher.get());
+  window->installEventFilter(state.watcher.get());
   // After the native window is ordered in: the Show event comes before it.
   QObject::connect(window, &QWindow::visibleChanged, state.watcher.get(),
                    [refresh](bool visible) {
