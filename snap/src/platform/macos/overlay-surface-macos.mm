@@ -8,11 +8,14 @@
  *  as it can for a menu bar app like OmaCap, and a window of an app that is
  *  not active never becomes key: Escape and every other key went to the app
  *  underneath. So the overlay is a panel that does not activate its app, as
- *  the pins are, and takes the keyboard whether or not OmaCap activates.
- *  OmaCap still asks to, as Qt 6.12 delivers pointer motion, enter, leave
- *  and cursor updates only to the active app. */
+ *  the pins are, and takes the keyboard whether or not OmaCap activates, as
+ *  does each chooser it hands the keyboard to. Qt 6.12 delivers pointer
+ *  motion, enter, leave and cursor updates only to the active app, so both
+ *  hover as the pins do meanwhile (inactive-hover.hpp). OmaCap still asks to
+ *  activate when the overlay shows, is clicked or opens a chooser. */
 #include "overlay-surface.hpp"
 
+#include "inactive-hover.hpp"
 #include "overlay-dismissal.hpp"
 
 #include <QCoreApplication>
@@ -105,6 +108,52 @@ public:
 private:
   std::function<void()> refresh_;
 };
+
+/// Gives a dialog of OmaCap's the keyboard, as present() gives the overlay
+/// it: Qt makes a dialog with no parent an NSPanel (openChooser() keeps it
+/// from being a sheet), which, made non-activating, is key whether or not
+/// macOS lets OmaCap activate. Once Qt has ordered it in.
+void presentChooser(QWidget &dialog) {
+  NSView *view = nativeView(&dialog);
+  NSWindow *window = view.window;
+  if (!window.visible)
+    return;
+  if ([window isKindOfClass:NSPanel.class])
+    window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+  if ([window respondsToSelector:@selector(_setPreventsActivation:)])
+    [window _setPreventsActivation:YES];
+  hoverWhileInactive(dialog);
+  // In front even while OmaCap is inactive, which orderFront: is not.
+  [window orderFrontRegardless];
+  [window makeFirstResponder:view];
+  [window makeKeyWindow];
+}
+
+/// While an overlay has handed the keyboard to a chooser (Keyboard::None),
+/// presents each dialog of OmaCap's as it shows: Save As and the backdrop's
+/// colour and image. Asks again to activate OmaCap when the user clicks one,
+/// as Watcher does for the overlay: a native alert a chooser opens in turn,
+/// such as Save As asking before it replaces a file, takes the keyboard only
+/// once OmaCap is active. Filters the application.
+class ChooserWatch final : public QObject {
+public:
+  bool eventFilter(QObject *watched, QEvent *event) override {
+    if (event->type() == QEvent::Show && watched->isWidgetType()) {
+      auto *widget = static_cast<QWidget *>(watched);
+      // A sheet too: QDialog::open() makes one of a dialog not already
+      // window modal. The Show event comes before Qt orders it in.
+      const Qt::WindowType type = widget->windowType();
+      if (widget->isWindow() && (type == Qt::Dialog || type == Qt::Sheet))
+        QTimer::singleShot(0, this, [dialog = QPointer<QWidget>(widget)] {
+          if (dialog)
+            presentChooser(*dialog);
+        });
+    } else if (event->type() == QEvent::MouseButtonPress && !NSApp.active) {
+      [NSApp activate];
+    }
+    return QObject::eventFilter(watched, event);
+  }
+};
 } // namespace
 
 struct OverlaySurface::State {
@@ -120,6 +169,8 @@ struct OverlaySurface::State {
   /// The app in front when the first of a run of overlays opened, which gets
   /// the keyboard back when the last of them goes.
   NSRunningApplication *previous = nil;
+  /// Present while the keyboard is None, on Cocoa.
+  std::unique_ptr<ChooserWatch> choosers;
   /// Declared last, so it goes first: its callbacks reach into this state.
   std::unique_ptr<Watcher> watcher;
 
@@ -162,6 +213,7 @@ struct OverlaySurface::State {
     window.level = keyboard == Keyboard::None ? NSNormalWindowLevel : NSScreenSaverWindowLevel;
     if (NSScreen *target = nativeScreen(screen); target && !NSEqualRects(window.frame, target.frame))
       [window setFrame:target.frame display:NO];
+    hoverWhileInactive(*widget);
   }
 
   /// Hands the visible overlay the keyboard as `keyboard` says.
@@ -184,10 +236,9 @@ struct OverlaySurface::State {
       [window orderFrontRegardless];
       return;
     case Keyboard::None:
-      // A chooser of OmaCap's takes the keyboard next, which it gets only
-      // while OmaCap is active: Qt makes it key but never activates the app
-      // for it. The user just asked for it, so ask now. Ordered out and back
-      // in, the overlay stops being key now.
+      // A chooser of OmaCap's takes the keyboard next (ChooserWatch), whether
+      // or not OmaCap activates. The user just asked for it, so ask now.
+      // Ordered out and back in, the overlay stops being key now.
       [NSApp activate];
       if (window.isKeyWindow) {
         [window orderOut:nil];
@@ -289,11 +340,19 @@ void OverlaySurface::setScreen(QScreen *screen) {
 }
 
 void OverlaySurface::setKeyboard(Keyboard mode) {
-  state_->keyboard = mode;
-  state_->restyle();
+  State &state = *state_;
+  state.keyboard = mode;
+  // Before the chooser shows: openChooser() opens it after this.
+  if (mode != Keyboard::None || !onCocoa()) {
+    state.choosers.reset();
+  } else if (!state.choosers) {
+    state.choosers = std::make_unique<ChooserWatch>();
+    QCoreApplication::instance()->installEventFilter(state.choosers.get());
+  }
+  state.restyle();
   // A hidden overlay takes the keyboard as it shows (the watcher), not now:
   // ordering it in here would show it behind Qt's back.
-  state_->present();
+  state.present();
 }
 
 OverlaySurface::Keyboard OverlaySurface::keyboard() const { return state_->keyboard; }

@@ -10,27 +10,22 @@
  *  surfaces() reports this process's pins only. Until OmaCap.app runs every
  *  request in one process (T7), a pin in another OmaCap process is not seen.
  *
- *  Qt 6.12 drops enter, move and leave from its tracking area unless
- *  NSApp.isActive, and an accessory app whose panels never activate it is
- *  almost never active. A tracking area of our own delivers them to the pin
- *  while the app is inactive, so hovering a preview shows its buttons and
- *  tooltips and holds its countdown without a click. Qt still enters the
- *  pin under the pointer when OmaCap activates and leaves it when OmaCap
- *  resigns; a gate on the pin's window reconciles the two. */
+ *  A pin hovers while OmaCap is inactive (inactive-hover.hpp), so hovering
+ *  a preview shows its buttons and tooltips and holds its countdown without
+ *  a click. */
 #include "pin-host.hpp"
 
+#include "inactive-hover.hpp"
+
 #include <QCoreApplication>
-#include <QEnterEvent>
 #include <QEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHash>
-#include <QMouseEvent>
 #include <QPointer>
 #include <QScreen>
 #include <QTimer>
 #include <QWidget>
-#include <QWindow>
 #include <QtMath>
 
 #include <algorithm>
@@ -40,100 +35,12 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import <objc/runtime.h>
 
 // AppKit tells the window server a panel must not activate its app only when
 // NSWindowStyleMaskNonactivatingPanel is there at creation. Qt creates the
 // panel without it, and adding it later leaves the panel activating.
 @interface NSWindow (OmaCapPinActivation)
 - (void)_setPreventsActivation:(BOOL)prevents;
-@end
-
-namespace {
-
-/// The buttons held right now, as Qt names them.
-Qt::MouseButtons pressedButtons() {
-  const NSUInteger pressed = NSEvent.pressedMouseButtons;
-  Qt::MouseButtons buttons;
-  buttons.setFlag(Qt::LeftButton, pressed & (1 << 0));
-  buttons.setFlag(Qt::RightButton, pressed & (1 << 1));
-  buttons.setFlag(Qt::MiddleButton, pressed & (1 << 2));
-  return buttons;
-}
-
-} // namespace
-
-/// Hover for one pin while OmaCap is not the active app. While it is, Qt's
-/// own tracking area delivers the same events and this stays quiet.
-@interface OmaCapPinHover : NSObject
-- (instancetype)initWithPin:(QWidget *)pin view:(NSView *)view;
-@end
-
-@implementation OmaCapPinHover {
-  QPointer<QWidget> _pin;
-  __weak NSView *_view;
-}
-
-- (instancetype)initWithPin:(QWidget *)pin view:(NSView *)view {
-  if ((self = [super init])) {
-    _pin = pin;
-    _view = view;
-  }
-  return self;
-}
-
-- (void)mouseEntered:(NSEvent *)event {
-  if (!NSApp.isActive)
-    [self send:QEvent::Enter event:event];
-}
-
-- (void)mouseMoved:(NSEvent *)event {
-  if (NSApp.isActive)
-    return;
-  // A pin that maps under the pointer is never entered, only moved over.
-  if (_pin && !_pin->underMouse())
-    [self send:QEvent::Enter event:event];
-  [self send:QEvent::MouseMove event:event];
-}
-
-- (void)mouseExited:(NSEvent *)event {
-  if (!NSApp.isActive)
-    [self send:QEvent::Leave event:event];
-}
-
-/// Sends hover to the pin's window, where Qt's own tracking area sends it:
-/// the window's gate drops a duplicate enter or leave, and the window hands
-/// the pin a spontaneous move, which is what starts Qt's tooltip timer.
-- (void)send:(QEvent::Type)type event:(NSEvent *)event {
-  QWidget *pin = _pin.data();
-  NSView *view = _view;
-  QWindow *window = pin ? pin->windowHandle() : nullptr;
-  if (!window || !view.window || !pin->isVisible() || NSIsEmptyRect(view.bounds))
-    return;
-  if (type == QEvent::Leave) {
-    QEvent leave(QEvent::Leave);
-    QCoreApplication::sendEvent(window, &leave);
-    return;
-  }
-  // A windowless event carries its location in screen space.
-  const NSPoint screen = event.window
-                             ? [event.window convertPointToScreen:event.locationInWindow]
-                             : event.locationInWindow;
-  const NSPoint at = [view convertPoint:[view.window convertPointFromScreen:screen] fromView:nil];
-  // The view is in AppKit points and the window in Qt's, which differ by
-  // QT_SCALE_FACTOR; Qt maps the global point itself, as for its own input.
-  const qreal scale = window->width() / NSWidth(view.bounds);
-  const QPointF local(at.x * scale, (view.isFlipped ? at.y : NSHeight(view.bounds) - at.y) * scale);
-  const QPointF global = window->mapToGlobal(local);
-  if (type == QEvent::Enter) {
-    QEnterEvent enter(local, local, global);
-    QCoreApplication::sendEvent(window, &enter);
-  } else {
-    QMouseEvent move(QEvent::MouseMove, local, local, global, Qt::NoButton, pressedButtons(),
-                     QGuiApplication::queryKeyboardModifiers());
-    QCoreApplication::sendEvent(window, &move);
-  }
-}
 @end
 
 namespace pinhost {
@@ -150,45 +57,6 @@ NSView *pinView(const QWidget &pin) {
     return nil;
   return (__bridge NSView *)reinterpret_cast<void *>(pin.internalWinId());
 }
-
-/// The pointer rests on the pin's panel: a click there would hit it, not a
-/// window above it.
-bool pointerOn(const QWidget &pin) {
-  NSWindow *window = pinView(pin).window;
-  return window.visible && [NSWindow windowNumberAtPoint:NSEvent.mouseLocation
-                                 belowWindowWithWindowNumber:0] == window.windowNumber;
-}
-
-/// Filters a pin's window, ahead of Qt's dispatch to the pin, so the pin
-/// hears one enter per leave. Qt enters the pin under the pointer when
-/// OmaCap activates and leaves it when OmaCap resigns, around the hover
-/// OmaCapPinHover delivers while OmaCap is inactive. An enter while the pin
-/// is under the mouse is a duplicate, and so is a leave while it is not. A
-/// leave while the pointer still rests on the pin comes from a resign, not
-/// the pointer: it would hide the controls under the pointer, so it is
-/// dropped too. That holds whether or not OmaCap is active again by the
-/// time Qt delivers it.
-class HoverGate final : public QObject {
-public:
-  /// Owned by `window`, which the pin owns.
-  HoverGate(QWidget &pin, QWindow &window) : QObject(&window), pin_(pin) {}
-
-protected:
-  bool eventFilter(QObject *, QEvent *event) override {
-    // WA_UnderMouse follows the enters and leaves the pin itself has had.
-    switch (event->type()) {
-    case QEvent::Enter:
-      return pin_.underMouse();
-    case QEvent::Leave:
-      return !pin_.underMouse() || pointerOn(pin_);
-    default:
-      return false;
-    }
-  }
-
-private:
-  QWidget &pin_;
-};
 
 /// Floats the pin's panel over every app, Space and full-screen app, without
 /// ever activating OmaCap. Qt resets some of this when it recreates the
@@ -224,22 +92,7 @@ void configurePanel(QWidget &pin) {
     qWarning("omacap: could not float pin window: %s", exception.reason.UTF8String);
   }
 
-  // Once per view, which Qt replaces when it recreates the native window. A
-  // QWindow kept across that gets a second gate, which decides as the first.
-  static const void *const hoverKey = &hoverKey;
-  if (objc_getAssociatedObject(view, hoverKey))
-    return;
-  if (QWindow *qtWindow = pin.windowHandle())
-    qtWindow->installEventFilter(new HoverGate(pin, *qtWindow));
-  // The area holds its owner weakly; the view keeps the owner alive.
-  OmaCapPinHover *hover = [[OmaCapPinHover alloc] initWithPin:&pin view:view];
-  objc_setAssociatedObject(view, hoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [view addTrackingArea:[[NSTrackingArea alloc]
-                            initWithRect:NSZeroRect
-                                 options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-                                         NSTrackingActiveAlways | NSTrackingInVisibleRect
-                                   owner:hover
-                                userInfo:nil]];
+  hoverWhileInactive(pin);
 }
 
 class UiHost;

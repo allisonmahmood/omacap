@@ -69,7 +69,12 @@ void CaptureEditor::openChooser(QDialog *dialog,
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   // The overlay is hidden until the chooser has finished closing.
   dialog->setAttribute(Qt::WA_QuitOnClose, false);
-  dialog->setWindowModality(Qt::ApplicationModal);
+  // open() makes the dialog window modal and, on macOS, a sheet unless it was
+  // window modal already. A windowed editor's chooser is a sheet on its
+  // window. The overlay's has no parent, and there a sheet is an ordinary
+  // window, which cannot take the keyboard while OmaCap is inactive; a dialog
+  // is a panel, which can (overlay-surface-macos.mm).
+  dialog->setWindowModality(windowedPresentation_ ? Qt::ApplicationModal : Qt::WindowModal);
   connect(this, &QObject::destroyed, dialog, &QObject::deleteLater);
   connect(dialog, &QDialog::finished, this,
           [this, dialog, request, done = std::move(done)](int result) {

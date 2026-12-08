@@ -71,6 +71,8 @@ set(OMASNAP_PLATFORM_SOURCES
   src/platform/macos/clipboard-macos.mm
   src/platform/macos/host-hooks.hpp
   src/platform/macos/host-hooks.mm
+  src/platform/macos/inactive-hover.hpp
+  src/platform/macos/inactive-hover.mm
   src/platform/macos/ocr-macos.mm
   src/platform/macos/overlay-surface-macos.mm
   src/platform/macos/paths-macos.mm
