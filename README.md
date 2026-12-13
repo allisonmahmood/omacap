@@ -8,7 +8,7 @@ Press a key and pick an area. A screenshot is copied the moment you click, alrea
 
 Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screenshot tool, so its picker, annotation tools, pins and keys work the same way here.
 
-[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/omacap/blob/main/LICENSE)
+[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/turin/blob/main/LICENSE)
 
 ![Turin’s screenshot editor with the Frame panel open and an arrow pointing to a lakeside cabin](docs/images/viewfinder.webp)
 
@@ -32,7 +32,7 @@ On Apple silicon with macOS 15 or later, open the Turin disk image and drag **Tu
 
 ### Omarchy
 
-Download the x86_64 `.pkg.tar.zst` file and `SHA256SUMS` from the [latest GitHub release](https://github.com/allisonmahmood/omacap/releases/latest). In the download directory, verify and install the package:
+Download the x86_64 `.pkg.tar.zst` file and `SHA256SUMS` from the [latest GitHub release](https://github.com/allisonmahmood/turin/releases/latest). In the download directory, verify and install the package:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -63,8 +63,8 @@ Each key toggles. The screenshot key closes an open picker, and the record key s
 On current Omarchy, with Arch's `base-devel` and `git` installed:
 
 ```sh
-git clone https://github.com/allisonmahmood/omacap.git
-cd omacap
+git clone https://github.com/allisonmahmood/turin.git
+cd turin
 ./scripts/package.sh -si
 ```
 
@@ -241,4 +241,4 @@ See [Releasing Turin](docs/releasing.md) for preparing a draft release, verifyin
 
 ## License
 
-[MIT](https://github.com/allisonmahmood/omacap/blob/main/LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.
+[MIT](https://github.com/allisonmahmood/turin/blob/main/LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.

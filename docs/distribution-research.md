@@ -15,7 +15,7 @@ Build and test the binary against the supported Omarchy stable package set. The 
 The main-agent audit found these at commit `c13d8711b4224d689408d7110bd9b69fec5eff40`:
 
 - The GitHub repository is public and MIT-licensed, with no tags or releases yet.
-- [The latest inspected CI run passed](https://github.com/allisonmahmood/omacap/actions/runs/35591301901). CI builds the application but does not build or install the Arch package.
+- [The latest inspected CI run passed](https://github.com/allisonmahmood/turin/actions/runs/35591301901). CI builds the application but does not build or install the Arch package.
 - `packaging/PKGBUILD` builds from `$startdir/..`, with no downloadable `source` or checksum. It needs the whole checkout and cannot be submitted as a standalone AUR recipe.
 - The recipe declares `aarch64`, while CI covers only `x86_64`. Start binary releases with `x86_64` unless ARM builds and runtime checks are added.
 - `0.1.0` is hardcoded in the application and package recipe. QML and Python capture code are embedded through `resources.qrc`.
