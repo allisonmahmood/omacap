@@ -8,13 +8,14 @@
 # the ones that commit has. With --publish, the evidence is attached and the release goes
 # public. What is published is the release that was verified: a tag can come to name another
 # draft while the checks run, so the draft is held by its id and its files by their checksums.
-# A failure leaves the draft as it was.
+# A failed upload can leave staged files in the unpublished draft. Retry to replace them.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
 publish=false
 [[ ${1:-} == --publish ]] && { publish=true; shift; }
 version=${1:?the version to verify, e.g. 0.2.1}
+[[ $version == "$(cat VERSION)" && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 tag=v$version
 evidence=VERIFICATION.txt
 
@@ -44,7 +45,16 @@ commit=$(sed -n 's/^Commit: //p' "$assets/BUILD-INFO.txt")
 changes=$(git status --porcelain)
 [[ -z $changes ]] || { echo "This checkout has changes; verify from a clean checkout of $commit." >&2; exit 1; }
 
-"$repo/scripts/verify-desktop.sh" "$assets/turin-$version-1-x86_64.pkg.tar.zst"
+export TURIN_SPARKLE_PUBLIC_KEY TURIN_SIGNING_KEY
+TURIN_SPARKLE_PUBLIC_KEY=$(gh variable get TURIN_SPARKLE_PUBLIC_KEY)
+TURIN_SIGNING_KEY=$(gh variable get TURIN_SIGNING_KEY)
+grep -Fxq "Commit: $commit" "$assets/MACOS.txt"
+grep -q '^Designated requirement: identifier ' "$assets/MACOS.txt"
+(cd "$assets" && sha256sum --check MACOS.txt)
+scripts/updates/verify-appcast.py "$assets" "$version"
+
+package=$assets/turin-$version-1-x86_64.pkg.tar.zst
+"$repo/scripts/verify-desktop.sh" "$package"
 grep -q "^Turin $version " "$evidence"
 
 if ! $publish; then
@@ -52,10 +62,23 @@ if ! $publish; then
   exit 0
 fi
 unchanged || { echo "$tag changed while it was being verified; nothing was published." >&2; exit 1; }
-gh release upload "$tag" "$evidence" --clobber
+[[ $(gh api 'repos/{owner}/{repo}/pages' --jq '.build_type') == workflow ]] || {
+  echo "Configure GitHub Pages to deploy from Actions before publishing." >&2; exit 1;
+}
+latest=$(gh release view --json tagName --jq .tagName)
+[[ $(vercmp "$version" "${latest#v}") -gt 0 ]] || { echo "Version must increase" >&2; exit 1; }
+
+scripts/updates/sign-repo.sh "$package" "$assets"
+scripts/updates/verify-repo.sh "$assets" "$version"
+unchanged || { echo "$tag changed while signing; nothing was published." >&2; exit 1; }
+verified=$(cd "$assets" && sha256sum -- * | sort)
+gh release upload "$tag" "$evidence" "$package.sig" "$assets"/turin.{db,files}{,.sig} \
+  "$assets/turin.gpg" "$assets/install.sh" --clobber
 # The upload went by tag: check it reached this draft, and that nothing else moved meanwhile.
 attached=$(gh api "$api" --jq ".assets[] | select(.name == \"$evidence\") | .digest")
 local_digest=$(sha256sum "$evidence" | cut -d' ' -f1)
-[[ $attached == "sha256:$local_digest" ]] && unchanged ||
-  { echo "$tag changed while it was being verified; nothing was published." >&2; exit 1; }
+if [[ $attached != "sha256:$local_digest" ]] || ! unchanged; then
+  echo "$tag changed while it was being verified; nothing was published." >&2
+  exit 1
+fi
 gh api --method PATCH "$api" -F draft=false -f make_latest=true --jq '"Published \(.html_url)"'

@@ -39,7 +39,7 @@ jobs:
         run: |
           case "$PACKAGE_CHANNEL" in
             omarchy-stable)
-              echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+              echo "Server = https://stable-mirror.omarchy.org/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
               ;;
             arch) ;;
             *) exit 1 ;;
@@ -72,12 +72,13 @@ jobs:
           } > dist/BUILD-INFO.txt
       - name: Test capture, editing and exports
         run: |
-          for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh scripts/macos/*.sh scripts/updates/*.sh* tests/*.sh; do bash -n "$script"; done
           python -m compileall -q scripts tests
           desktop-file-validate packaging/turin.desktop
           mkdir -p tests/out
           chown -R builder:builder tests/out
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_RUNTIME_DIR
           chown builder:builder "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
@@ -125,9 +126,9 @@ jobs:
       - name: Set up runtime environment
         run: |
           if [[ "$PACKAGE_CHANNEL" == omarchy-stable ]]; then
-            echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+            echo "Server = https://stable-mirror.omarchy.org/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
           fi
-          pacman -Syyuu --noconfirm --needed git
+          pacman -Syyuu --noconfirm --needed git diffutils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -137,10 +138,16 @@ jobs:
           name: release-assets-${{ inputs.channel }}
           path: dist
       - name: Install only declared runtime dependencies
+        if: inputs.channel != 'omarchy-stable'
         run: |
           cd dist
           sha256sum --check SHA256SUMS
           pacman -U --noconfirm ./*.pkg.tar.zst
+      - name: Upgrade the published OmaCap through a signed pacman repository
+        if: inputs.channel == 'omarchy-stable'
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          ./tests/pacman-updates.sh
       - name: Verify packaged application
         run: |
           pacman -S --noconfirm --needed xorg-server-xvfb xorg-xauth mesa ttf-dejavu desktop-file-utils

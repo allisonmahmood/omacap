@@ -70,7 +70,11 @@ Open the matching disk image in `dist/` for the live checks below. For an edit t
 4. `--self-check` renders a styled screenshot offscreen through the bundle's Qt and fonts and checks the PNG it writes, in a clean environment and private state directories, while `DYLD_PRINT_LIBRARIES` shows nothing loaded from outside the bundle, `/System` and `/usr/lib`, each path judged as check 1 judges one (`/System/Volumes`, the data volume, is outside). The bundled offscreen plugin must be in that list: a hardened runtime silences dyld's printing, and an empty list proves nothing.
 5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`, an `LSMinimumSystemVersion` of 15.0 or earlier and a bundled `Turin.icns` icon.
 
-The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `packaging/turin.svg`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
+The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `packaging/turin.svg`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc. The first build fetches the pinned Sparkle framework. Only a packaged release with an embedded update key checks for updates. The bundle check also requires the Sparkle helpers and validates update settings when a key is supplied.
+
+On a GitHub-hosted Mac, `tests/sparkle.sh` packages with a disposable key and exercises an automatic upgrade over loopback. A windowed editor must hold the old app open. After the editor closes, the new bundle must replace it and relaunch. On a developer Mac the script stops after verifying the signed archive and feed. It replaces the local DMG in `dist/`.
+
+On Omarchy stable CI, `tests/pacman-updates.sh` upgrades the published OmaCap package in a disposable container, checks the refresh hook and old command, then damages the repository to prove rejection and offline recovery. Never run this script on a host.
 
 ### Headless proof and live proof
 

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Run once as the user who runs Omarchy updates. Keep this script for --disable,
+# which works even if the repository is unreachable.
+set -euo pipefail
+key='@FINGERPRINT@'
+server='https://allisonmahmood.github.io/turin'
+conf=/etc/pacman.d/turin.conf
+hook=$HOME/.config/omarchy/hooks/pre-refresh-pacman.d/turin
+marker="# Managed by Turin updates"
+elevate=()
+if ((EUID != 0)); then elevate=(sudo); fi
+for file in "$conf" "$hook"; do
+  if [[ -e $file ]] && ! grep -Fxq "$marker" "$file"; then
+    echo "Refusing to overwrite $file" >&2
+    exit 1
+  fi
+done
+
+case ${1:-} in
+  --disable)
+    "${elevate[@]}" sed -i '\|^Include = /etc/pacman\.d/turin\.conf$|d' /etc/pacman.conf
+    "${elevate[@]}" rm -f -- "$conf"
+    rm -f -- "$hook"
+    exit 0 ;;
+  ""|--enable) ;;
+  *) echo "Usage: install.sh [--enable | --disable]" >&2; exit 2 ;;
+esac
+[[ $(uname -m) == x86_64 && $key =~ ^[0-9A-F]{40}$ ]]
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+for file in turin.gpg turin.db turin.db.sig; do
+  curl -fsSL --max-time 30 "$server/$file" -o "$work/$file"
+done
+# Refuse extra primary keys before adding anything to pacman's global trust store.
+actual=$(gpg --homedir "$work" --batch --with-colons --show-keys "$work/turin.gpg" |
+  awk -F: '$1=="pub"{primary=1} primary && $1=="fpr"{print $10; primary=0}')
+[[ $actual == "$key" ]] || { echo "Unexpected Turin signing key" >&2; exit 1; }
+gpgv --keyring "$work/turin.gpg" "$work/turin.db.sig" "$work/turin.db"
+
+"${elevate[@]}" pacman-key --add "$work/turin.gpg"
+"${elevate[@]}" pacman-key --lsign-key "$key"
+cat > "$work/conf" <<CONF
+$marker
+[turin]
+SigLevel = Required TrustedOnly
+Server = $server
+CONF
+"${elevate[@]}" install -m644 "$work/conf" "$conf"
+# Omarchy replaces pacman.conf on channel changes. Put Turin after its own
+# repositories so a future official package takes precedence.
+mkdir -p "$(dirname "$hook")"
+cat > "$hook" <<'HOOK'
+#!/usr/bin/env bash
+# Managed by Turin updates
+line='Include = /etc/pacman.d/turin.conf'
+[[ -r /etc/pacman.d/turin.conf ]] || exit 0
+grep -Fxq "$line" /etc/pacman.conf && exit 0
+if ((EUID == 0)); then
+  printf '\n%s\n' "$line" >> /etc/pacman.conf
+else
+  printf '\n%s\n' "$line" | sudo tee -a /etc/pacman.conf >/dev/null
+fi
+HOOK
+bash "$hook"
+if [[ ${1:-} != --enable ]]; then
+  omarchy update
+  "${elevate[@]}" pacman -S --needed turin
+fi

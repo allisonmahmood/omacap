@@ -2,10 +2,13 @@ name: macOS
 
 # Not required: Turin.app is the screenshot side alone. Runs for changes that reach it.
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
       - "macos/**"
+      - "tests/sparkle.sh"
+      - "scripts/updates/**"
       - "packaging/turin.svg"
       - "snap/**"
       - "src/record-request.*"
@@ -46,10 +49,14 @@ jobs:
       - name: Build, test, package and verify
         # The runner has no signing identity, so the app is signed ad hoc.
         run: ./scripts/macos/package.sh
+      - name: Save the development DMG before exercising update signing
+        run: mkdir development && cp dist/Turin-*.dmg* development/
+      - name: Sign an update with a disposable key
+        run: ./tests/sparkle.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: turin-macos-arm64
           if-no-files-found: error
           path: |
-            dist/Turin-*-arm64.dmg
-            dist/Turin-*-arm64.dmg.sha256
+            development/Turin-*-arm64.dmg
+            development/Turin-*-arm64.dmg.sha256

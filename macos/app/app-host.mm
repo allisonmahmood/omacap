@@ -45,6 +45,7 @@
 #include <QSettings>
 #include <QTextStream>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
@@ -839,6 +840,7 @@ private:
   QList<QPointer<CaptureEditor>> retired_;
   QTimer reaper_;
   QList<QPointer<QWidget>> pins_;
+  bool restarting_ = false;
   bool quitting_ = false;
   /// SIGINT and SIGTERM, handled on their own serial queue.
   dispatch_queue_t signalQueue_ = nil;
@@ -925,6 +927,15 @@ bool AppHost::start() {
           .onOpenFile = [this](const QString &path) { routeArguments({u"--file"_s, path}); },
           .onOpenOnboarding = [] { showOnboardingWindow([] { prewarmScreenCapture(); }); },
           .onHotkeyChanged = [this](const QKeySequence &chosen) { return changeHotkey(chosen); },
+          .canRestart = [this] {
+            // A closed editor may still be writing. A superseded quick capture
+            // can also outlive its request on the global worker pool.
+            return !quitting_ && !session_.editor && !pending_ && retired_.isEmpty() &&
+                   std::ranges::none_of(pins_, [](const auto &pin) { return !pin.isNull(); }) &&
+                   QThreadPool::globalInstance()->activeThreadCount() == 0 &&
+                   std::ranges::none_of(QApplication::topLevelWidgets(), &QWidget::isVisible);
+          },
+          .setRestarting = [this](bool restarting) { restarting_ = restarting; },
           .onQuit = [this] { quit(); },
       },
       hotkey_.current());
@@ -1089,7 +1100,7 @@ void AppHost::routeArguments(const QStringList &arguments) {
 
 void AppHost::route(const CaptureRequest &request, Completion done,
                     std::shared_ptr<HandoffAnswer> handoff) {
-  if (quitting_)
+  if (quitting_ || restarting_)
     return complete(done, std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
   if (request.pin)
     return complete(done, openPin(*request.pin));

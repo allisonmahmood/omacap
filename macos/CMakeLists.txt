@@ -1,4 +1,11 @@
 # Turin.app: a menu bar app (LSUIElement) around snap/'s screenshot side.
+include(FetchContent)
+FetchContent_Declare(sparkle
+  URL https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz
+  URL_HASH SHA256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+  SOURCE_DIR "${CMAKE_BINARY_DIR}/sparkle"
+)
+FetchContent_MakeAvailable(sparkle)
 
 # The app's AppKit UI. turin-mac-tests links it too: toast.mm sends the
 # notifications shared code asks for.
@@ -11,10 +18,13 @@ add_library(turin-mac-ui STATIC
   ui/theme-bridge.mm
   ui/toast.hpp
   ui/toast.mm
+  ui/updater.h
+  ui/updater.mm
 )
 target_include_directories(turin-mac-ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ui")
 target_compile_options(turin-mac-ui PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(turin-mac-ui PUBLIC omasnap-core Qt6::Widgets "-framework AppKit")
+target_link_libraries(turin-mac-ui PRIVATE "${sparkle_SOURCE_DIR}/Sparkle.framework")
 
 # Finder and the permission window share the Linux desktop icon.
 set(icon_svg "${PROJECT_SOURCE_DIR}/packaging/turin.svg")

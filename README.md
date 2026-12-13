@@ -4,7 +4,7 @@
 
 Take a screenshot on macOS or Omarchy. Click a window or drag a region and Turin copies it with your last frame, backdrop and shadow. Press `E` in the picker to annotate before copying.
 
-On Omarchy you can also capture a scrolling page or record a demo, trim it, add zooms and export an MP4 or GIF. Everything stays on your computer.
+On Omarchy you can also capture a scrolling page or record a demo, trim it, add zooms and export an MP4 or GIF. Captures and edits stay on your computer.
 
 [Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [Appearance](#appearance) · [MIT license](LICENSE)
 
@@ -18,29 +18,23 @@ The screenshot editor above uses Patchy’s light Viewfinder theme, the Mac defa
 
 Turin runs on Apple silicon with macOS 15 or later. The Mac app includes screenshots, annotations, text recognition and pins. Scrolling capture and video tools are available on Omarchy.
 
-1. [Build the disk image](docs/verifying.md#on-a-mac) or get the `turin-macos-arm64` artifact from a successful [macOS workflow run](https://github.com/allisonmahmood/turin/actions/workflows/macos.yml) for the revision you want. These are development builds. See [signing and moving the app](docs/verifying.md#signing-and-moving-the-app) before opening one.
+1. Download the arm64 DMG from the [latest release](https://github.com/allisonmahmood/turin/releases/latest). Until 0.3.0 is published, use a [development build](docs/verifying.md#on-a-mac). Release builds are self-signed. On first launch you may need [Open Anyway](https://support.apple.com/en-us/102445) in Privacy & Security.
 2. Quit OmaCap or a previous copy of Turin. Open the disk image, drag **Turin** to **Applications** and launch it.
 3. Allow Screen Recording when prompted, then quit and reopen Turin. Press **⌥⇧4** or choose **Capture Screenshot** from the menu bar. Press **Esc** to cancel.
 
-Use **Shortcut** in the menu bar to change the capture key. To update, quit Turin and replace it in Applications. A new ad hoc build may ask for permission again.
+Use **Shortcut** in the menu bar to change the capture key. Starting with 0.3.0, releases check GitHub for updates daily while running. Sparkle downloads signed updates and relaunches when Turin is idle. Choose **Check for Updates…** to check manually. Development builds have no automatic updater.
 
 ### Omarchy
 
-For the version shown here, [build from source](#build-from-source). The **v0.2.2** release still ships as OmaCap. If you already have a clone, update its remote with `git remote set-url origin https://github.com/allisonmahmood/turin.git` or use `git@github.com:allisonmahmood/turin.git` for SSH.
+On x86_64 Omarchy, download `install.sh` from the [latest release](https://github.com/allisonmahmood/turin/releases/latest) and run `bash install.sh` as your regular user. Until the first Turin release (0.3.0), [build from source](#build-from-source).
 
-For [releases](https://github.com/allisonmahmood/turin/releases) with a `turin-*.pkg.tar.zst` asset, download the x86_64 package and its matching `SHA256SUMS` to an empty directory. Run these commands there.
-
-```sh
-sha256sum --check --ignore-missing SHA256SUMS && sudo pacman -U ./turin-*.pkg.tar.zst
-```
-
-Release packages target Omarchy stable on x86_64. Update Omarchy through its normal update menu before installing a new release.
+The installer trusts Turin's signing key in pacman, adds its repository and starts an Omarchy update. Future releases arrive through **Update > Omarchy**. Keep the installer. If the repository is unavailable and blocks system updates, run `bash install.sh --disable` to disconnect it.
 
 Open **Turin** from your application launcher to take a screenshot; its **Record screen** action runs `turin --record`. To open a recording or screenshot you already have, run `turin /path/to/video.mp4` or `turin /path/to/shot.png`.
 
 Upgrading from OmaCap? Accept pacman's offer to remove the old package. Turin keeps your settings and recent captures. Existing keybindings that run `omacap` keep working.
 
-To update a source build, pull the latest changes and rerun `./scripts/package.sh -si`. For a downloaded package, install the new version with the same steps. Updates are manual. You can subscribe through **Watch > Custom > Releases** on GitHub. Uninstall with `sudo pacman -R turin`.
+To update a source build, pull the latest changes and rerun `./scripts/package.sh -si`. To uninstall the release, run `bash install.sh --disable` and `sudo pacman -R turin`.
 
 ### Bind keys
 
