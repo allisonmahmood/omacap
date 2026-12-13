@@ -17,15 +17,17 @@ publish=false
 version=${1:?the version to verify, e.g. 0.2.1}
 [[ $version == "$(cat VERSION)" && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 tag=v$version
+commit=$(git rev-parse HEAD)
 evidence=VERIFICATION.txt
 
 release=$(gh release view "$tag" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')
 [[ -n $release ]] || { echo "$tag is not a draft; published releases are never changed." >&2; exit 1; }
 api="repos/{owner}/{repo}/releases/$release"
 # The draft's files as GitHub holds them, one "checksum  name" a line as sha256sum prints
-# them, without the evidence. Nothing once it is no longer a draft.
+# them, without the evidence. Stop if the draft is published or retargeted.
 held() {
-  gh api "$api" --jq "select(.draft) | .assets[] | select(.name != \"$evidence\")
+  gh api "$api" --jq "select(.draft and (.prerelease | not) and .tag_name == \"$tag\"
+    and .target_commitish == \"$commit\") | .assets[] | select(.name != \"$evidence\")
     | \"\\(.digest | ltrimstr(\"sha256:\"))  \\(.name)\"" | sort
 }
 
@@ -38,9 +40,7 @@ verified=$(cd "$assets" && sha256sum -- * | sort)
 unchanged() { now=$(held) && [[ $now == "$verified" ]]; }
 unchanged || { echo "The files downloaded for $tag are not the ones draft $release holds." >&2; exit 1; }
 (cd "$assets" && sha256sum --check SHA256SUMS)
-commit=$(sed -n 's/^Commit: //p' "$assets/BUILD-INFO.txt")
-[[ $(git rev-parse HEAD) == "$commit" ]] ||
-  { echo "Check out the release's commit first: git switch --detach $commit" >&2; exit 1; }
+grep -Fxq "Commit: $commit" "$assets/BUILD-INFO.txt"
 # Edited tests or scripts would verify something the commit doesn't.
 changes=$(git status --porcelain)
 [[ -z $changes ]] || { echo "This checkout has changes; verify from a clean checkout of $commit." >&2; exit 1; }
@@ -50,7 +50,7 @@ TURIN_SPARKLE_PUBLIC_KEY=$(gh variable get TURIN_SPARKLE_PUBLIC_KEY)
 TURIN_SIGNING_KEY=$(gh variable get TURIN_SIGNING_KEY)
 grep -Fxq "Commit: $commit" "$assets/MACOS.txt"
 grep -q '^Designated requirement: identifier ' "$assets/MACOS.txt"
-(cd "$assets" && sha256sum --check MACOS.txt)
+(cd "$assets" && sha256sum "Turin-$version-arm64.dmg" appcast.xml | cmp - <(tail -n +3 MACOS.txt))
 scripts/updates/verify-appcast.py "$assets" "$version"
 
 package=$assets/turin-$version-1-x86_64.pkg.tar.zst

@@ -22,6 +22,8 @@ test "$(plutil -extract SUPublicEDKey raw -o - dist/Turin.app/Contents/Info.plis
 # GitHub-hosted desktop, never on a developer's login session.
 [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_ACTIONS:-} == true ]] || exit 0
 version=$(cat VERSION)
+# Exercise the verifier used on Linux before replacing the versioned URL with loopback.
+python3 scripts/updates/verify-appcast.py dist "$version"
 app=$work/Turin.app
 exe=$app/Contents/MacOS/Turin
 plist=$app/Contents/Info.plist

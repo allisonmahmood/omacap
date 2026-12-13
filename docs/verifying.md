@@ -74,11 +74,11 @@ The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.s
 
 On a GitHub-hosted Mac, `tests/sparkle.sh` packages with a disposable key and exercises an automatic upgrade over loopback. A windowed editor must hold the old app open. After the editor closes, the new bundle must replace it and relaunch. On a developer Mac the script stops after verifying the signed archive and feed. It replaces the local DMG in `dist/`.
 
-On Omarchy stable CI, `tests/pacman-updates.sh` upgrades the published OmaCap package in a disposable container, checks the refresh hook and old command, then damages the repository to prove rejection and offline recovery. Never run this script on a host.
+On Omarchy stable CI, `tests/pacman-updates.sh` does a fresh install and upgrades the published OmaCap package in a disposable container. It checks the refresh hook and old command, then damages the repository to prove rejection and offline recovery. Never run this script on a host.
 
 ### Headless proof and live proof
 
-Everything above runs headless, on the offscreen platform plugin: it proves the bundle loads only itself and the system, and renders. It cannot see what needs the window server and a person: the menu bar item, the overlay and editor on the Cocoa plugin, ScreenCaptureKit, and the Screen Recording permission (TCC). A Mac reached over SSH, or a CI runner, cannot give that proof, because TCC asks someone at the screen. For a change that touches those, someone at the Mac:
+The bundle checks run offscreen. The hosted upgrade test uses a real editor window and a generated image. Neither proves ScreenCaptureKit, the Screen Recording permission (TCC), or the menu and overlay on a person's desktop. For a change that touches those, someone at the Mac:
 
 1. Opens the image, drags Turin to Applications, and opens it from there.
 2. Grants Screen Recording in System Settings, Privacy & Security, then quits and reopens Turin.

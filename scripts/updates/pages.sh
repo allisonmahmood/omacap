@@ -29,7 +29,8 @@ mkdir site
 for file in "${files[@]}"; do cp "$work/$file" site/; done
 older=$(gh api 'repos/{owner}/{repo}/releases?per_page=30' --jq \
   '[.[] | select(.draft == false and .prerelease == false) |
-  select(any(.assets[]; .name == "turin.db")) | .tag_name] | .[1:3][]')
+  select(any(.assets[]; .name == "turin.db")) | .tag_name][]' |
+  awk -v latest="$tag" '$0 != latest && ++count <= 2')
 for old in $older; do
   [[ $old =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $old != "$tag" ]]
   previous=turin-${old#v}-1-x86_64.pkg.tar.zst

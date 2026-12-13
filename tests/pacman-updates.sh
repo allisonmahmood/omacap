@@ -23,7 +23,6 @@ unset GNUPGHOME
 previous=omacap-0.2.2-1-x86_64.pkg.tar.zst
 curl -fsSL --retry 3 "https://github.com/allisonmahmood/turin/releases/download/v0.2.2/$previous" -o "$work/$previous"
 echo "c4d6739bacd19581d1468633c39e484561e1efff5c3b35c9e3fcbe3047ce314c  $work/$previous" | sha256sum -c -
-pacman -U --noconfirm "$work/$previous"
 
 sed -i "s|^server=.*|server='file://$site'|" "$site/install.sh"
 pacman-key --init
@@ -32,6 +31,11 @@ bash "$site/install.sh" --enable
 sed -i '/^Include = .*turin.conf$/d' /etc/pacman.conf
 for _ in 1 2; do bash "$HOME/.config/omarchy/hooks/pre-refresh-pacman.d/turin"; done
 test "$(pacman-conf --repo-list | grep -cx turin)" = 1
+# Prove a new machine can resolve the signed package with just its declared
+# dependencies before testing the transition from the old package name.
+pacman -Syu --noconfirm turin
+pacman -R --noconfirm turin
+pacman -U --noconfirm "$work/$previous"
 pacman -Syu --noconfirm
 test "$(pacman -Q turin)" = "turin $version-1"
 if pacman -Qq | grep -Fx omacap; then exit 1; fi

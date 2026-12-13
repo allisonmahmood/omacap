@@ -41,7 +41,7 @@ jobs:
         # Official Qt, never Homebrew's: Homebrew Qt links Homebrew's ICU and glib.
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install --quiet aqtinstall==3.3.0 ninja==1.13.0
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet aqtinstall==3.3.0 ninja==1.13.0 cryptography
           "$RUNNER_TEMP/tools/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 \
             --archives qtbase --outputdir "$RUNNER_TEMP/Qt"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
