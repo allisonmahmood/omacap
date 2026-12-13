@@ -16,11 +16,26 @@ target_include_directories(turin-mac-ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ui")
 target_compile_options(turin-mac-ui PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(turin-mac-ui PUBLIC omasnap-core Qt6::Widgets "-framework AppKit")
 
+# Finder and the permission window share the Linux desktop icon.
+set(icon_svg "${PROJECT_SOURCE_DIR}/packaging/turin.svg")
+set(icon_script "${PROJECT_SOURCE_DIR}/scripts/macos/app-icon.sh")
+set(icon "${CMAKE_CURRENT_BINARY_DIR}/Turin.icns")
+set(mark "${CMAKE_CURRENT_BINARY_DIR}/Turin.iconset/icon_128x128.png")
+add_custom_command(
+  OUTPUT "${icon}" "${mark}"
+  COMMAND /bin/bash "${icon_script}" "${icon_svg}" "${CMAKE_CURRENT_BINARY_DIR}"
+  DEPENDS "${icon_svg}" "${icon_script}"
+  VERBATIM
+)
+set_source_files_properties("${icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+
 qt_add_executable(Turin MACOSX_BUNDLE
+  "${icon}"
   app/app-host.hpp
   app/app-host.mm
   app/main.mm
 )
+qt_add_resources(Turin onboarding PREFIX "/" BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES "${mark}")
 set_target_properties(Turin PROPERTIES
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
   # Where macdeployqt puts Qt's frameworks.

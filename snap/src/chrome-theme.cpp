@@ -1,4 +1,6 @@
 #include "chrome-theme.hpp"
+#include "output-config.hpp"
+#include "platform-traits.hpp"
 
 #include <QApplication>
 #include <QBrush>
@@ -18,6 +20,7 @@
 #include <QPointer>
 #include <QRectF>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -201,9 +204,9 @@ void applyChromeTheme() {
 }
 } // namespace
 
-void initializeChromeTheme(const QString &directory) {
+void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory) {
   Q_ASSERT(!applicationTheme);
-  applicationTheme = new ChromeThemeWatcher(directory, qApp);
+  applicationTheme = new ChromeThemeWatcher(mode, systemDirectory, qApp);
   QObject::connect(applicationTheme.data(), &ChromeThemeWatcher::changed, qApp,
                    applyChromeTheme);
   applyChromeTheme();
@@ -288,7 +291,25 @@ QString omarchyCurrentDirectory() {
              : QDir::home().filePath(QStringLiteral(".config/omarchy/current"));
 }
 
-QString chromeThemeDirectory() {
+ChromeMode chromeMode() {
+  QString choice = qEnvironmentVariable("TURIN_THEME").trimmed();
+  if (choice.isEmpty()) {
+    const QSettings config(defaultConfigPath(), QSettings::IniFormat);
+    choice = config.value(QStringLiteral("appearance/theme")).toString().trimmed();
+  }
+  choice = choice.toLower();
+  if (choice == QStringLiteral("light"))
+    return ChromeMode::Light;
+  if (choice == QStringLiteral("dark"))
+    return ChromeMode::Dark;
+  if (choice == QStringLiteral("custom"))
+    return ChromeMode::Custom;
+  if (choice == QStringLiteral("system"))
+    return ChromeMode::System;
+  return kFollowDesktopTheme ? ChromeMode::System : ChromeMode::Light;
+}
+
+QString omarchyThemeDirectory() {
   return QDir(omarchyCurrentDirectory()).filePath(QStringLiteral("theme"));
 }
 
@@ -310,6 +331,12 @@ ChromeTheme loadChromeTheme(const QString &directory) {
       withAlpha(background,
                 alpha(values, QStringLiteral("popups.background-alpha"), 1.0));
   theme.foreground = foreground;
+  theme.onScrim = foreground;
+  theme.shadowOffset = 0;
+  // Omarchy permits a list of per-side widths. Rounded panels use a
+  // single stroke, so accept only a scalar width we can render.
+  const int width = values.value(QStringLiteral("popups.border-width")).toInt();
+  theme.outline = width >= 1 && width <= 4 ? width : 1;
   theme.canvasSurface = background;
   theme.canvasSurface.setAlpha(255);
   theme.scrim = theme.canvasSurface;
@@ -323,6 +350,8 @@ ChromeTheme loadChromeTheme(const QString &directory) {
   };
   theme.accentText =
       contrast(background) > contrast(foreground) ? background : foreground;
+  theme.primary = theme.accent;
+  theme.primaryText = theme.accentText;
   theme.buttonText =
       color(values, QStringLiteral("controls.normal-color"), foreground);
   theme.buttonHoverText =
@@ -338,6 +367,8 @@ ChromeTheme loadChromeTheme(const QString &directory) {
   theme.buttonSelected = controlFill(
       theme.surface, theme.buttonSelectedText,
       alpha(values, QStringLiteral("controls.selected-fill-alpha"), 0.18));
+  theme.tool = theme.buttonSelected;
+  theme.toolText = theme.buttonSelectedText;
   theme.buttonBorder = border(
       values, QStringLiteral("controls.normal-border"), {{theme.buttonText}},
       alpha(values, QStringLiteral("controls.normal-border-alpha"), 0.4));
@@ -375,9 +406,19 @@ ChromeTheme loadChromeTheme(const QString &directory) {
   return theme;
 }
 
-ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
+ChromeThemeWatcher::ChromeThemeWatcher(ChromeMode mode,
+                                       const QString &systemDirectory,
                                        QObject *parent)
-    : QObject(parent), directory_(QDir::cleanPath(directory)) {
+    : QObject(parent), theme_{.dark = mode == ChromeMode::Dark} {
+  if (mode == ChromeMode::System)
+    directory_ = QDir::cleanPath(systemDirectory);
+  else if (mode == ChromeMode::Custom)
+    // Keep user palettes separate from the Mac bridge's generated theme.
+    directory_ = QFileInfo(defaultConfigPath())
+                     .dir()
+                     .filePath(QStringLiteral("appearance"));
+  if (directory_.isEmpty())
+    return;
   debounce_.setSingleShot(true);
   debounce_.setInterval(50);
   connect(&debounce_, &QTimer::timeout, this, &ChromeThemeWatcher::reload);
@@ -421,11 +462,7 @@ ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
       emit changed();
     }
   });
-  // No directory is no theme. As a path it would name the working
-  // directory: whatever colors.toml is there read and watched, and read
-  // again without end, since the empty parent never becomes a watch.
-  if (!directory_.isEmpty())
-    reload();
+  reload();
 }
 
 void ChromeThemeWatcher::reload() {

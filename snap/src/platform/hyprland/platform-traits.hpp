@@ -6,6 +6,8 @@
 #include <QString>
 #include <Qt>
 
+/// Follow the live desktop theme unless the user chooses a palette.
+inline constexpr bool kFollowDesktopTheme = true;
 /// Recording from the picker's record mode.
 inline constexpr bool kPlatformRecord = true;
 /// Scroll capture (S in the picker).

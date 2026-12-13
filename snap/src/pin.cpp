@@ -784,7 +784,12 @@ protected:
                          const QString &label = {}) const {
     painter.setPen(Qt::NoPen);
     const bool hovered = hovered_ && rect == controlRect(hoveredControl_);
-    painter.setBrush(hovered ? chromeTheme().buttonHover : chromeTheme().button);
+    const bool copy = action == QStringLiteral("copy");
+    if (chromeTheme().shadowOffset)
+      painter.setPen(QPen(chromeTheme().panelBorder.brush(rect), 1.5));
+    painter.setBrush(copy && hovered ? chromeTheme().primary.lighter(110)
+                     : copy ? chromeTheme().primary
+                     : hovered ? chromeTheme().buttonHover : chromeTheme().button);
     painter.drawRoundedRect(rect, 6, 6);
     // Kept state is independent of hover. Gradient borders use their leading
     // color for the small pin glyph.
@@ -796,7 +801,7 @@ protected:
       drawToolbarIcon(painter, rect, action, {}, foreground);
     } else {
       painter.setFont(chromeFont(11, true));
-      painter.setPen(foreground);
+      painter.setPen(copy ? chromeTheme().primaryText : foreground);
       painter.drawText(rect, Qt::AlignCenter, label);
     }
   }
@@ -807,9 +812,7 @@ protected:
                       height() - 42, metrics.horizontalAdvance(toast_) + 28,
                       26);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(chromeTheme().toastBackground);
-    painter.drawRoundedRect(pill, 13, 13);
+    drawChromePanel(painter, pill, chromeTheme());
     painter.setPen(chromeTheme().toastText);
     painter.drawText(pill, Qt::AlignCenter, toast_);
   }

@@ -439,14 +439,19 @@ QColor readableOn(QColor color, const QColor &surface, qreal least) {
 }
 
 void startMacThemeBridge() {
+  const ChromeMode mode = chromeMode();
+  if (mode != ChromeMode::System) {
+    initializeChromeTheme(mode);
+    return;
+  }
   const Descriptor folder = openValidatedThemeDir();
   if (!folder) {
     // Closed: no file written, no notification heard, no directory read or
     // watched. The chrome's built-in colours.
-    initializeChromeTheme({});
+    initializeChromeTheme(ChromeMode::Light);
     return;
   }
   // The file first, so the chrome's first read finds the palette.
   new ThemeBridge(folder);
-  initializeChromeTheme(themeDirectoryPath());
+  initializeChromeTheme(mode, themeDirectoryPath());
 }

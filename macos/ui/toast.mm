@@ -26,7 +26,6 @@
 #include <QMouseEvent>
 #include <QObject>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPen>
 #include <QPointer>
 #include <QScreen>
@@ -87,7 +86,7 @@ public:
   void present(const QString &message, const QString &imagePath) {
     message_ = message;
     imagePath_ = imagePath;
-    const QFontMetrics text(chromeFont(13));
+    const QFontMetrics text(chromeFont(13, true));
     textSize_ = text.boundingRect(QRect(0, 0, kTextWidth, 4000), Qt::TextWordWrap, message_).size();
     const int action =
         imagePath_.isEmpty()
@@ -126,34 +125,16 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF card = QRectF(rect()).adjusted(kShadow, kShadow, -kShadow, -kShadow);
-    QPainterPath shape;
-    shape.addRoundedRect(card, kRadius, kRadius);
+    drawChromePanel(painter, card, theme, kRadius);
 
-    // A soft shadow, falling a little below the card and kept out from
-    // under it: the card is not quite opaque.
-    painter.save();
-    QPainterPath around;
-    around.addRect(rect());
-    painter.setClipPath(around.subtracted(shape));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 4));
-    for (int spread = kShadow - 2; spread >= 1; --spread)
-      painter.drawRoundedRect(card.adjusted(-spread, 2 - spread, spread, 2 + spread),
-                              kRadius + spread, kRadius + spread);
-    painter.restore();
-
-    painter.setPen(QPen(theme.inactiveBorder.brush(card), 1));
-    painter.setBrush(theme.toastBackground);
-    painter.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), kRadius, kRadius);
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(theme.accent);
+    painter.setPen(QPen(theme.primaryText, 1.5));
+    painter.setBrush(theme.primary);
     painter.drawEllipse(QRectF(card.left() + kPadding, card.center().y() - kDot / 2.0, kDot, kDot));
 
     const QRectF text(card.left() + kPadding + kDot + kDotGap,
                       card.center().y() - textSize_.height() / 2.0, textSize_.width(),
                       textSize_.height());
-    painter.setFont(chromeFont(13));
+    painter.setFont(chromeFont(13, true));
     painter.setPen(theme.toastText);
     painter.drawText(text, Qt::TextWordWrap, message_);
     if (!imagePath_.isEmpty()) {
@@ -211,7 +192,7 @@ private:
   }
 
   static constexpr int kPadding = 14;
-  static constexpr int kDot = 7;
+  static constexpr int kDot = 14;
   static constexpr int kDotGap = 10;
   static constexpr int kActionGap = 18;
   /// What a click does when the toast names an image.

@@ -11,6 +11,12 @@
 
 class QFont;
 class QPainter;
+struct ChromeTheme;
+
+/// Floating controls share a single outline and a hard, offset shadow.
+/// Leave room for shadowOffset beyond the right and bottom edges.
+void drawChromePanel(QPainter &painter, const QRectF &bounds,
+                     const ChromeTheme &theme, qreal radius = 11);
 
 /// The typeface for overlay chrome text (toolbar labels, hotkey legend,
 /// tooltips): pinned in code, never the platform theme's system font, so

@@ -38,7 +38,7 @@ ChromePanel {
 
             Text {
                 text: popover.title
-                font: theme.font(12, true)
+                font: theme.font(14, true)
                 color: theme.foreground
                 Layout.fillWidth: true
             }
@@ -47,7 +47,7 @@ ChromePanel {
                 visible: popover.key !== ""
                 text: popover.key
                 font: theme.font(11)
-                color: theme.alpha(theme.foreground, 140)
+                color: theme.muted
             }
 
         }

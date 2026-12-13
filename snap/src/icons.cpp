@@ -1,4 +1,5 @@
 #include "icons.hpp"
+#include "chrome-theme.hpp"
 
 #include "overlay-chrome.hpp"
 #include "capture.hpp"
@@ -6,6 +7,8 @@
 #include <QConicalGradient>
 #include <QPainter>
 #include <QPainterPath>
+
+#include <algorithm>
 
 namespace {
 constexpr qreal kArrowIconWidth = 28.0;
@@ -42,7 +45,8 @@ void drawArrowStyleIcon(QPainter &painter, const QRectF &bounds,
   // Width is the invariant across styles. A single uniform transform keeps
   // every calibrated polygon, curve, tangent and head angle identical to the
   // annotation renderer instead of stretching a separate toolbar sketch.
-  const qreal scale = kArrowIconWidth / natural.width();
+  const qreal width = kArrowIconWidth * std::min(1.0, bounds.width() / 36.0);
+  const qreal scale = width / natural.width();
   painter.translate(bounds.center());
   painter.scale(scale, scale);
   painter.translate(-natural.center());
@@ -274,9 +278,9 @@ void drawToolbarIcon(QPainter &painter, const QRectF &bounds,
     path.lineTo(8, 16);
     painter.drawPath(path);
     if (action == QStringLiteral("both")) {
-      painter.setBrush(QColor(QStringLiteral("#0a84ff")));
+      painter.setBrush(color);
       painter.setPen(
-          QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+          QPen(chromeTheme().primary, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       painter.drawEllipse(QPointF(18, 18), 4.5, 4.5);
       painter.drawLine(QPointF(16, 18), QPointF(17.5, 19.5));
       painter.drawLine(QPointF(17.5, 19.5), QPointF(20.5, 16.5));

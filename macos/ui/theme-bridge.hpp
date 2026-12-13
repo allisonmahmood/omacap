@@ -4,7 +4,7 @@
 
 #include <QColor>
 
-/// Themes the chrome after the system appearance, now and as it changes.
+/// Starts Viewfinder by default. Only system mode follows macOS appearance.
 /// Owns the process's one initializeChromeTheme() call, so the app calls
 /// this instead. GUI thread, once, after the QApplication exists; it stops
 /// with the QApplication. Where Turin's theme directory is not this user's

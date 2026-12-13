@@ -8,11 +8,9 @@ Press a key and pick an area. A screenshot is copied the moment you click, alrea
 
 Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screenshot tool, so its picker, annotation tools, pins and keys work the same way here.
 
-[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/omacap/blob/main/LICENSE)
+[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/turin/blob/main/LICENSE)
 
-![Turin's video editor over a dimmed desktop: a terminal demo on a forest backdrop at 87% opacity, the transparency popover open and a zoom on the timeline](docs/images/studio.webp)
-
-*The real video editor, shown with a generated terminal demo.*
+![Turin’s screenshot editor with the Frame panel open and an arrow pointing to a lakeside cabin](docs/images/viewfinder.webp)
 
 ## A short edit, then you're done
 
@@ -24,7 +22,7 @@ Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screen
 - **Mark up screenshots.** Arrows, boxes, text, numbered steps, highlighter, spotlight, redaction, cut-out bands, OCR, scrolling capture and pins, all from Omasnap.
 - **Take the file anywhere.** MP4 or GIF at your chosen size and frame rate. No account, upload or project library.
 
-The controls follow your Omarchy theme, live.
+On Mac, Turin opens with Patchy’s light Viewfinder theme, shown above. On Omarchy, Turin follows your desktop theme as you change it. You can [choose your own colours](#appearance) on either platform.
 
 ## Install
 
@@ -34,7 +32,7 @@ On Apple silicon with macOS 15 or later, open the Turin disk image and drag **Tu
 
 ### Omarchy
 
-Download the x86_64 `.pkg.tar.zst` file and `SHA256SUMS` from the [latest GitHub release](https://github.com/allisonmahmood/omacap/releases/latest). In the download directory, verify and install the package:
+Download the x86_64 `.pkg.tar.zst` file and `SHA256SUMS` from the [latest GitHub release](https://github.com/allisonmahmood/turin/releases/latest). In the download directory, verify and install the package:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -65,8 +63,8 @@ Each key toggles. The screenshot key closes an open picker, and the record key s
 On current Omarchy, with Arch's `base-devel` and `git` installed:
 
 ```sh
-git clone https://github.com/allisonmahmood/omacap.git
-cd omacap
+git clone https://github.com/allisonmahmood/turin.git
+cd turin
 ./scripts/package.sh -si
 ```
 
@@ -153,6 +151,8 @@ The card fades after 10 seconds unless you hover it, keep it or export. The reco
 
 ### 4. Edit
 
+![Turin's video editor over a dimmed desktop: a terminal demo on a forest backdrop at 87% opacity, the transparency popover open and a zoom on the timeline](docs/images/studio.webp)
+
 The editor draws over your desktop like the screenshot editor; `W` moves it into a window and Turin remembers which you prefer. The toolbar holds undo and redo, the look (backdrop, frame, glass, camera), the tools (select, crop, zoom, cut), and export and close.
 
 - **Crop** opens the whole recording. Drag the corners to resize the selection, or drag inside it to move it, then **Confirm crop**. Reopening Crop always shows the full recording, so you can expand an earlier crop.
@@ -193,8 +193,29 @@ This version targets short SDR demos on a 16:9 canvas. Zooms are manual, and rea
 
 - **Recordings**: `~/Videos/turin-<date>_<time>.mkv`. The card's export writes `~/Videos/Demo-<date>-<time>.mp4` (or `.gif`); the editor's goes where you choose.
 - **Screenshots**: `$OMARCHY_SCREENSHOT_DIR`, or `~/Pictures/Screenshots`.
-- **Settings**: optional, in `~/.config/omacap/omacap.conf`, for screenshots. It takes [Omasnap's keys](snap/README.md#configuration-optional) except `[background]`, and `OMACAP_SCREENSHOT_DIR` overrides the folder.
+- **Settings**: `~/Library/Application Support/omacap/omacap.conf` on Mac and `~/.config/omacap/omacap.conf` on Linux (under `$XDG_CONFIG_HOME` if set). Turin keeps the original directory name so existing settings still work. For screenshots, it takes [Omasnap's keys](snap/README.md#configuration-optional) except `[background]`, and `OMACAP_SCREENSHOT_DIR` overrides the folder.
 - **State**: the last look, your recording devices, recent shots and backdrop pictures, in `~/.local/state/omacap/`.
+
+### Appearance
+
+To override the default, add this section to `omacap.conf` and restart Turin. On Mac, quit Turin from the menu bar first.
+
+```ini
+[appearance]
+theme = dark
+```
+
+Choose `light` or `dark` for Patchy’s Viewfinder palettes, `system` to follow Omarchy or macOS, or `custom` for your own colours. Remove the setting to restore the platform default. For a single launch, `TURIN_THEME` takes precedence over the file.
+
+For `custom`, create an `appearance` folder next to `omacap.conf` and save your palette in `appearance/colors.toml`.
+
+```toml
+background = "#15130f"
+foreground = "#f3eedf"
+accent = "#91dd5a"
+```
+
+Turin reloads palette edits while running. An optional `appearance/shell.toml` can refine the controls with Omarchy’s `[popups]`, `[controls]` and `[tooltip]` settings. These colours affect the interface only. Your capture backdrop, annotations and exports stay the same.
 
 ## Development
 
@@ -220,4 +241,4 @@ See [Releasing Turin](docs/releasing.md) for preparing a draft release, verifyin
 
 ## License
 
-[MIT](https://github.com/allisonmahmood/omacap/blob/main/LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.
+[MIT](https://github.com/allisonmahmood/turin/blob/main/LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.

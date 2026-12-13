@@ -1,17 +1,14 @@
 import QtQuick
-import Turin
 
 // Omasnap's status pill: one line saying what is happening or what to do next. Narrower
 // than its text, the text is elided.
-ChromeBox {
+ChromePanel {
     property alias text: label.text
 
     visible: label.text !== ""
     implicitWidth: label.implicitWidth + 28
     height: 30
     radius: 10
-    fill: theme.surface
-    border: "panel"
 
     Text {
         id: label

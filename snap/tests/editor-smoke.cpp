@@ -13,6 +13,7 @@
 #include "clipboard-smoke.hpp"
 #include "png-smoke.hpp"
 #include "chrome-theme-smoke.hpp"
+#include "chrome-theme.hpp"
 #include "cut-mapping-smoke.hpp"
 #include "cut-smoke.hpp"
 #include "look-smoke.hpp"
@@ -8604,11 +8605,11 @@ bool runWindowedPaletteAnchorCheck(QApplication &application, QString &error) {
           .height() +
       42;
   const QRectF palette = editor.colorPaletteRectForTest();
-  if (!qFuzzyCompare(palette.top(), toolbarY + 36 + 4)) {
+  if (!qFuzzyCompare(palette.top(), toolbarY + 36 + 12)) {
     error = QStringLiteral("Windowed palette sits at %1, not under the "
                            "toolbar at %2")
                 .arg(palette.top())
-                .arg(toolbarY + 36 + 4);
+                .arg(toolbarY + 36 + 12);
     return false;
   }
 
@@ -8633,7 +8634,8 @@ bool runWindowedPaletteAnchorCheck(QApplication &application, QString &error) {
   for (int x = 140; x < 860; ++x) {
     for (int y = imageTop - 2; y <= imageTop; ++y) {
       const QColor color = frame.pixelColor(x, y);
-      if (color.blue() > 110 && color.blue() > color.red() + color.green())
+      if (color.blue() > 95 && color.blue() > color.red() + 48 &&
+          color.blue() > color.green() + 30)
         ++outlinePixels;
     }
   }
@@ -8766,7 +8768,8 @@ bool runWindowedZoomFramingCheck(QApplication &application, QString &error) {
     // The 1 px dash stroke antialiases across the two rows above the band.
     for (int y = bandTop - 2; y < bandTop; ++y) {
       const QColor color = frame.pixelColor(x, y);
-      if (color.blue() > 110 && color.blue() > color.red() + color.green())
+      if (color.blue() > 95 && color.blue() > color.red() + 48 &&
+          color.blue() > color.green() + 30)
         ++outlinePixels;
     }
   }
@@ -8777,7 +8780,7 @@ bool runWindowedZoomFramingCheck(QApplication &application, QString &error) {
     return false;
   }
   const QColor belowShadow = frame.pixelColor(60, bandBottom + 6);
-  if (belowShadow.red() >= 33) {
+  if (belowShadow.red() >= chromeTheme().canvasSurface.red() - 3) {
     error = QStringLiteral("Shadow left the visible image edge when zoomed "
                            "(probe %1)")
                 .arg(belowShadow.name());
@@ -10887,12 +10890,12 @@ bool runLineHandleLegendSmoke(QApplication &application, QString &error) {
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(390, 238));
   application.processEvents();
   const QImage ui = editor.grab().toImage();
-  const QColor handle(QStringLiteral("#0a84ff"));
+  const QColor handle = chromeTheme().accent;
   if (ui.pixelColor(260, 210) != handle || ui.pixelColor(520, 265) != handle) {
     error = QStringLiteral(
-        "Selected line start handle %1 end handle %2 (want #0a84ff)")
+        "Selected line start handle %1 end handle %2 (want %3)")
                 .arg(ui.pixelColor(260, 210).name(QColor::HexArgb),
-                     ui.pixelColor(520, 265).name(QColor::HexArgb));
+                     ui.pixelColor(520, 265).name(QColor::HexArgb), handle.name());
     return false;
   }
   editor.close();
@@ -12274,7 +12277,7 @@ bool runArrowStyleSmoke(QApplication &application, QString &error) {
     for (const QPointF &point : points) {
       const QColor pixel = grabLogicalPixel(
           ui, editor, editor.annotationPointToWidgetForTest(point));
-      if ((pixel == QColor(QStringLiteral("#0a84ff"))) != visible) {
+      if ((pixel == chromeTheme().accent) != visible) {
         error = QStringLiteral("%1 left a point handle %2 at %3,%4 (pixel %5)")
                     .arg(gesture, visible ? QStringLiteral("hidden")
                                           : QStringLiteral("visible"))
@@ -13587,8 +13590,8 @@ int main(int argc, char **argv) {
   const QImage lineSelectedUi = editor.grab().toImage();
   // Handles stay visible even when this click would flip the help card.
   if (lineSelectedUi.pixelColor(260, 210) !=
-          QColor(QStringLiteral("#0a84ff")) ||
-      lineSelectedUi.pixelColor(520, 265) != QColor(QStringLiteral("#0a84ff")))
+          chromeTheme().accent ||
+      lineSelectedUi.pixelColor(520, 265) != chromeTheme().accent)
     return 43;
   for (int x = 280; x <= 500; ++x) {
     if (lineSelectedUi.pixelColor(x, 206) !=
@@ -13872,8 +13875,8 @@ int main(int argc, char **argv) {
                       QPoint(400, 312));
     application.processEvents();
     const QImage overlapUi = overlapEditor.grab().toImage();
-    if (overlapUi.pixelColor(300, 312) != QColor(QStringLiteral("#0a84ff")) ||
-        overlapUi.pixelColor(500, 312) != QColor(QStringLiteral("#0a84ff")) ||
+    if (overlapUi.pixelColor(300, 312) != chromeTheme().accent ||
+        overlapUi.pixelColor(500, 312) != chromeTheme().accent ||
         !overlapUi.save(outputRoot + QStringLiteral("-redaction-overlap.png"),
                         "PNG"))
       return 80;
@@ -13890,9 +13893,9 @@ int main(int argc, char **argv) {
     application.processEvents();
     const QImage enclosedRedactionUi = overlapEditor.grab().toImage();
     if (enclosedRedactionUi.pixelColor(350, 282) !=
-            QColor(QStringLiteral("#0a84ff")) ||
+            chromeTheme().accent ||
         enclosedRedactionUi.pixelColor(450, 342) !=
-            QColor(QStringLiteral("#0a84ff")))
+            chromeTheme().accent)
       return 84;
   }
 
@@ -14055,7 +14058,7 @@ int main(int argc, char **argv) {
   application.processEvents();
   if (cropEditor.sourceFrameWidgetRectForTest() != beforeCropFrame)
   if (cropEditor.grab().toImage().pixelColor(260, 222) !=
-      QColor(QStringLiteral("#0a84ff")))
+      chromeTheme().accent)
     return 58;
 
   CaptureEditor previewClipEditor(capture);

@@ -2,7 +2,7 @@ pkgname=turin
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc='Local screen recorder, screenshot tool and quick demo editor for Omarchy'
-url='https://github.com/allisonmahmood/omacap'
+url='https://github.com/allisonmahmood/turin'
 arch=('x86_64')
 license=('MIT')
 provides=("omacap=$pkgver")

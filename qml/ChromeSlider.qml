@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// A slider in the chrome's style: a 4 px track filled with the accent, and a round handle.
+// A slider in the chrome's style: a 4 px track filled with the primary colour, and a round handle.
 // It never takes the keyboard, so the arrow keys keep stepping through the recording.
 Slider {
     id: control
@@ -25,7 +25,7 @@ Slider {
             width: control.visualPosition * parent.width
             height: parent.height
             radius: 2
-            color: theme.accent
+            color: theme.primary
         }
 
     }
@@ -36,9 +36,9 @@ Slider {
         width: 14
         height: 14
         radius: 7
-        color: control.pressed ? theme.accent : theme.foreground
-        border.width: 1
-        border.color: theme.alpha(theme.surface, 160)
+        color: theme.primary
+        border.width: control.pressed ? 3 : 2
+        border.color: theme.primaryText
     }
 
 }

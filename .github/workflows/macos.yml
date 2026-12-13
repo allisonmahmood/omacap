@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "macos/**"
+      - "packaging/turin.svg"
       - "snap/**"
       - "src/record-request.*"
       - "src/video-ipc.h"

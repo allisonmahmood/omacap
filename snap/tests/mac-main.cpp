@@ -4,21 +4,25 @@
  *  Turin's files while it ran. */
 #include "capture-state.hpp"
 #include "capture.hpp"
+#include "chrome-theme.hpp"
 #include "cut-mapping-smoke.hpp"
 #include "cut-smoke.hpp"
 #include "look-smoke.hpp"
 #include "mac-platform-smoke.hpp"
+#include "output-config.hpp"
 #include "overlay-chrome.hpp"
 #include "palette-config-smoke.hpp"
 #include "pin-layout-smoke.hpp"
 #include "png-smoke.hpp"
 #include "stitch-smoke.hpp"
 #include "stroke-smoothing-smoke.hpp"
+#include "theme-bridge.hpp"
 
 #include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QtEnvironmentVariables>
@@ -27,6 +31,28 @@
 #include <utility>
 
 namespace {
+bool checkAppearance(QString &error) {
+  qunsetenv("TURIN_THEME");
+  startMacThemeBridge();
+  const QDir state = QFileInfo(defaultConfigPath()).dir();
+  const bool patchy = chromeMode() == ChromeMode::Light &&
+                      chromeTheme() == ChromeTheme{} &&
+                      !state.exists(QStringLiteral("theme/colors.toml"));
+  resetChromeTheme();
+  if (!patchy) {
+    error = QStringLiteral("A fresh Mac launch must use Patchy without generating a system palette");
+    return false;
+  }
+  QSettings config(defaultConfigPath(), QSettings::IniFormat);
+  config.setValue(QStringLiteral("appearance/theme"), QStringLiteral("system"));
+  config.sync();
+  if (config.status() != QSettings::NoError || chromeMode() != ChromeMode::System) {
+    error = QStringLiteral("Mac appearance did not honour the system opt-in");
+    return false;
+  }
+  return true;
+}
+
 /// Where Turin would put files in ~/Library: its own and, had a path gone
 /// through QStandardPaths' config or state location, Preferences.
 QStringList libraryPaths() {
@@ -94,6 +120,7 @@ int main(int argc, char **argv) {
       {"palette-config", runPaletteConfigSmoke},
       {"pin-layout", runPinLayoutSmoke},
       {"look", [&](QString &error) { return runLookSmoke(application, error); }},
+      {"appearance", checkAppearance},
   };
   QTextStream out(stdout);
   int failures = 0;

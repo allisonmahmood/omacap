@@ -252,6 +252,10 @@ identifier=$(plutil -extract CFBundleIdentifier raw -o - "$plist" 2> /dev/null |
 menu_bar=$(plutil -extract LSUIElement raw -o - "$plist" 2> /dev/null || true)
 minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$plist" 2> /dev/null || true)
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2> /dev/null || true)
+icon=$(plutil -extract CFBundleIconFile raw -o - "$plist" 2> /dev/null || true)
+if [[ $icon != Turin.icns || ! -s $app/Contents/Resources/Turin.icns ]]; then
+  problems+="Missing Turin.icns or CFBundleIconFile"$'\n'
+fi
 if [[ $identifier != dev.omacap.OmaCap ]]; then
   problems+="CFBundleIdentifier is '$identifier', not dev.omacap.OmaCap"$'\n'
 fi

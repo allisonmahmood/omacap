@@ -60,7 +60,7 @@ Column {
                 verticalAlignment: Text.AlignVCenter
                 text: parent.modelData[0]
                 font: theme.font(11)
-                color: theme.alpha(theme.muted, 165)
+                color: theme.alpha(theme.onScrim, 165)
             }
 
             Text {
@@ -68,7 +68,7 @@ Column {
                 verticalAlignment: Text.AlignVCenter
                 text: parent.modelData[1]
                 font: theme.font(11)
-                color: theme.alpha(theme.foreground, 130)
+                color: theme.alpha(theme.onScrim, 130)
             }
 
         }

@@ -1,9 +1,7 @@
 import QtQuick
 
-// The editor's toolbar, laid out as Omasnap's: 36 px buttons 2.5 px apart, in groups split
-// by dividers. History | look (backdrop, frame, transparency, camera) | timeline tools |
-// export and close. Buttons report actions; the editor decides what they do. Tooltips
-// hide while a popover is open: below the toolbar, they would cover its title.
+// Keep each tool cluster on its own panel. The anchor stays the button
+// itself so popovers track their tool even as the groups change width.
 Row {
     id: toolbar
 
@@ -19,125 +17,140 @@ Row {
 
     // The button for `action`, for anchoring its popover.
     function button(action) {
-        for (let i = 0; i < children.length; ++i)
-            if (children[i].objectName === action + "Button")
-                return children[i];
+        for (const group of children)
+            for (const control of group.controls)
+                if (control.objectName === action + "Button")
+                    return control;
         return null;
     }
 
-    spacing: 2.5
+    spacing: 10
 
-    ChromeButton {
-        objectName: "undoButton"
-        icon: "undo"
-        tooltip: toolbar.popover === "" ? "Undo · Ctrl+Z" : ""
-        enabled: toolbar.editable && !toolbar.cropping
-        onClicked: toolbar.triggered("undo")
+    component Group: ChromePanel {
+        default property alias buttons: row.data
+        property alias controls: row.children
+
+        implicitWidth: row.implicitWidth + 12
+        implicitHeight: 48
+
+        Row {
+            id: row
+            anchors.centerIn: parent
+            spacing: 2.5
+        }
     }
 
-    ChromeButton {
-        objectName: "redoButton"
-        icon: "redo"
-        tooltip: toolbar.popover === "" ? "Redo · Ctrl+Shift+Z" : ""
-        enabled: toolbar.editable && !toolbar.cropping
-        onClicked: toolbar.triggered("redo")
+    Group {
+        ChromeButton {
+            objectName: "undoButton"
+            icon: "undo"
+            tooltip: toolbar.popover === "" ? "Undo · Ctrl+Z" : ""
+            enabled: toolbar.editable && !toolbar.cropping
+            onClicked: toolbar.triggered("undo")
+        }
+
+        ChromeButton {
+            objectName: "redoButton"
+            icon: "redo"
+            tooltip: toolbar.popover === "" ? "Redo · Ctrl+Shift+Z" : ""
+            enabled: toolbar.editable && !toolbar.cropping
+            onClicked: toolbar.triggered("redo")
+        }
     }
 
-    ChromeDivider {
+    Group {
+        ChromeButton {
+            objectName: "backdropButton"
+            icon: "background"
+            tooltip: toolbar.popover === "" ? "Backdrop · B" : ""
+            selected: toolbar.popover === "backdrop"
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("backdrop")
+        }
+
+        ChromeButton {
+            objectName: "frameButton"
+            icon: "frame"
+            tooltip: toolbar.popover === "" ? "Frame: padding, corners, shadow · F" : ""
+            selected: toolbar.popover === "frame"
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("frame")
+        }
+
+        ChromeButton {
+            objectName: "glassButton"
+            icon: "glass"
+            tooltip: toolbar.popover === "" ? "Window transparency · G" : ""
+            selected: toolbar.popover === "glass"
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("glass")
+        }
+
+        ChromeButton {
+            objectName: "cameraButton"
+            icon: "person"
+            tooltip: toolbar.popover === "" ? (toolbar.hasCamera ? "Camera · P" : "Camera · this recording has none") : ""
+            selected: toolbar.popover === "camera"
+            enabled: toolbar.editable && toolbar.hasCamera
+            onClicked: toolbar.triggered("camera")
+        }
     }
 
-    ChromeButton {
-        objectName: "backdropButton"
-        icon: "background"
-        tooltip: toolbar.popover === "" ? "Backdrop · B" : ""
-        selected: toolbar.popover === "backdrop"
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("backdrop")
+    Group {
+        ChromeButton {
+            objectName: "selectButton"
+            icon: "tool-select"
+            tooltip: toolbar.popover === "" ? "Select clips and ranges · V" : ""
+            selected: !toolbar.cutting && !toolbar.cropping
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("select")
+        }
+
+        ChromeButton {
+            objectName: "cropButton"
+            icon: "crop"
+            tooltip: toolbar.popover === "" ? "Crop · K" : ""
+            selected: toolbar.cropping
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("crop")
+        }
+
+        ChromeButton {
+            objectName: "zoomButton"
+            icon: "zoom"
+            tooltip: toolbar.popover === "" ? "Zoom · Z adds one at the playhead" : ""
+            selected: toolbar.zoomSelected || toolbar.popover === "zoom"
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("zoom")
+        }
+
+        ChromeButton {
+            objectName: "cutButton"
+            icon: "scissors"
+            tooltip: toolbar.popover === "" ? "Cut · C · click a track to split it" : ""
+            selected: toolbar.cutting
+            enabled: toolbar.editable
+            onClicked: toolbar.triggered("cut")
+        }
     }
 
-    ChromeButton {
-        objectName: "frameButton"
-        icon: "frame"
-        tooltip: toolbar.popover === "" ? "Frame: padding, corners, shadow · F" : ""
-        selected: toolbar.popover === "frame"
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("frame")
+    Group {
+        ChromeButton {
+            objectName: "exportButton"
+            icon: "export"
+            tooltip: toolbar.popover === "" ? "Export · E" : ""
+            primary: true
+            selected: toolbar.popover === "export"
+            onClicked: toolbar.triggered("export")
+        }
     }
 
-    ChromeButton {
-        objectName: "glassButton"
-        icon: "glass"
-        tooltip: toolbar.popover === "" ? "Window transparency · G" : ""
-        selected: toolbar.popover === "glass"
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("glass")
+    Group {
+        ChromeButton {
+            objectName: "closeButton"
+            icon: "close"
+            tooltip: toolbar.popover === "" ? "Close · Esc" : ""
+            onClicked: toolbar.triggered("close")
+        }
     }
-
-    ChromeButton {
-        objectName: "cameraButton"
-        icon: "person"
-        tooltip: toolbar.popover === "" ? (toolbar.hasCamera ? "Camera · P" : "Camera · this recording has none") : ""
-        selected: toolbar.popover === "camera"
-        enabled: toolbar.editable && toolbar.hasCamera
-        onClicked: toolbar.triggered("camera")
-    }
-
-    ChromeDivider {
-    }
-
-    ChromeButton {
-        objectName: "selectButton"
-        icon: "tool-select"
-        tooltip: toolbar.popover === "" ? "Select clips and ranges · V" : ""
-        selected: !toolbar.cutting && !toolbar.cropping
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("select")
-    }
-
-    ChromeButton {
-        objectName: "cropButton"
-        icon: "crop"
-        tooltip: toolbar.popover === "" ? "Crop · K" : ""
-        selected: toolbar.cropping
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("crop")
-    }
-
-    ChromeButton {
-        objectName: "zoomButton"
-        icon: "zoom"
-        tooltip: toolbar.popover === "" ? "Zoom · Z adds one at the playhead" : ""
-        selected: toolbar.zoomSelected || toolbar.popover === "zoom"
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("zoom")
-    }
-
-    ChromeButton {
-        objectName: "cutButton"
-        icon: "scissors"
-        tooltip: toolbar.popover === "" ? "Cut · C · click a track to split it" : ""
-        selected: toolbar.cutting
-        enabled: toolbar.editable
-        onClicked: toolbar.triggered("cut")
-    }
-
-    ChromeDivider {
-    }
-
-    ChromeButton {
-        objectName: "exportButton"
-        icon: "export"
-        tooltip: toolbar.popover === "" ? "Export · E" : ""
-        primary: true
-        selected: toolbar.popover === "export"
-        onClicked: toolbar.triggered("export")
-    }
-
-    ChromeButton {
-        objectName: "closeButton"
-        icon: "close"
-        tooltip: toolbar.popover === "" ? "Close · Esc" : ""
-        onClicked: toolbar.triggered("close")
-    }
-
 }

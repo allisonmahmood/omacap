@@ -108,8 +108,9 @@ void ShortcutGuide::paintEvent(QPaintEvent *) {
   const auto &theme = chromeTheme();
   QColor surface = theme.surface;
   surface.setAlpha(255);
-  const QRectF panel = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-  painter.setPen(QPen(theme.panelBorder.brush(panel), 1));
+  const qreal inset = theme.outline / 2.0;
+  const QRectF panel = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+  painter.setPen(QPen(theme.panelBorder.brush(panel), theme.outline));
   painter.setBrush(surface);
   painter.drawRoundedRect(panel, 10, 10);
 
@@ -123,7 +124,7 @@ void ShortcutGuide::paintEvent(QPaintEvent *) {
       const QRectF key(kPadding, y + 2, keys.horizontalAdvance(keyText) + 12,
                         kRowHeight - 4);
       painter.setPen(Qt::NoPen);
-      painter.setBrush(theme.button);
+      painter.setBrush(theme.buttonHover);
       painter.drawRoundedRect(key, 4, 4);
       painter.setFont(chromeMonoFont(12, true));
       painter.setPen(theme.buttonText);

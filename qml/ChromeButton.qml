@@ -1,7 +1,7 @@
 import QtQuick
 import Turin
 
-// Omasnap's 36 px toolbar button: rest, hover, selected and primary (accent) faces, a
+// A 36 px toolbar button with rest, hover, selected and primary faces, a
 // Lucide icon or a colour dot, and an instant tooltip.
 Item {
     id: button
@@ -22,10 +22,11 @@ Item {
     opacity: enabled ? 1 : 0.4
 
     ChromeBox {
+        borderWidth: theme.outline
         anchors.fill: parent
         radius: button.radius
-        fill: button.primary ? theme.accent : button.selected ? theme.buttonSelected : button.hovered ? theme.buttonHover : theme.button
-        border: button.selected ? "buttonSelected" : button.hovered ? "buttonHover" : "button"
+        fill: button.primary ? (button.hovered ? Qt.lighter(theme.primary, 1.1) : theme.primary) : button.selected ? theme.tool : button.hovered ? theme.buttonHover : theme.button
+        border: button.primary || button.selected ? "buttonSelected" : button.hovered ? "buttonHover" : "button"
     }
 
     ChromeIcon {
@@ -33,7 +34,7 @@ Item {
         visible: button.icon !== ""
         name: button.icon
         size: button.height < 36 ? 16 : 19
-        color: button.primary ? theme.accentText : button.selected ? theme.buttonSelectedText : button.hovered ? theme.buttonHoverText : theme.buttonText
+        color: button.primary ? theme.primaryText : button.selected ? theme.toolText : button.hovered ? theme.buttonHoverText : theme.buttonText
     }
 
     Rectangle {

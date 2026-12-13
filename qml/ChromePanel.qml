@@ -7,6 +7,18 @@ ChromeBox {
     radius: 11
     fill: theme.surface
     border: "panel"
+    borderWidth: theme.outline
+
+    Rectangle {
+        z: -1
+        visible: theme.shadowOffset > 0
+        x: theme.shadowOffset
+        y: theme.shadowOffset
+        width: parent.width
+        height: parent.height
+        radius: parent.radius
+        color: theme.shadow
+    }
 
     MouseArea {
         anchors.fill: parent
