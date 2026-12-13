@@ -17,7 +17,7 @@ repo = Path(__file__).resolve().parents[1]
 out = repo / "tests/out"
 out.mkdir(exist_ok=True)
 
-with tempfile.TemporaryDirectory(prefix="omacap-pipewire-") as runtime:
+with tempfile.TemporaryDirectory(prefix="turin-pipewire-") as runtime:
     os.environ["PIPEWIRE_RUNTIME_DIR"] = runtime
     config = Path(runtime) / "pipewire.conf"
     config.write_text("""
@@ -63,7 +63,7 @@ context.objects = [
                 "videotestsrc is-live=true pattern=ball ! "
                 "video/x-raw,format=RGBx,width=640,height=360,framerate=30/1 ! "
                 "valve name=activity ! pipewiresink mode=provide "
-                'stream-properties="props,node.name=omacap-test,media.class=Video/Source"'
+                'stream-properties="props,node.name=turin-test,media.class=Video/Source"'
             )
             # Stamp frames with CLOCK_MONOTONIC, as XDPH does with the compositor's time.
             clock = Gst.SystemClock.obtain()
@@ -80,7 +80,7 @@ context.objects = [
                         obj["id"]
                         for obj in objects
                         if obj.get("info", {}).get("props", {}).get("node.name")
-                        == "omacap-test"
+                        == "turin-test"
                     ),
                     None,
                 )

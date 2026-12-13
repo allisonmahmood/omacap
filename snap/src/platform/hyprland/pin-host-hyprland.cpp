@@ -34,7 +34,7 @@ namespace {
 // can recognize each other in the compositor's client list and a dispatcher
 // can name exactly one of them. Without the unique half a title pattern
 // matches every pin and the compositor acts on whichever it finds first.
-const QString kPinTitlePrefix = QStringLiteral("omacap-pin");
+const QString kPinTitlePrefix = QStringLiteral("turin-pin");
 
 QString runForOutput(const QString &program, const QStringList &arguments,
                      bool *ok = nullptr, int timeoutMs = 500) {
@@ -106,8 +106,8 @@ bool prepare() {
   const QString output = runForOutput(
       QStringLiteral("hyprctl"),
       {QStringLiteral("eval"),
-       QStringLiteral("hl.window_rule({ name = \"omacap-pins\", "
-                      "match = { class = \"^omacap$\", title = \"^omacap-pin [0-9]+$\" }, "
+       QStringLiteral("hl.window_rule({ name = \"turin-pins\", "
+                      "match = { class = \"^turin$\", title = \"^turin-pin [0-9]+$\" }, "
                       "float = true, pin = true, no_initial_focus = true, "
                       "no_follow_mouse = false, border_size = 0, rounding = 0, "
                       "no_shadow = true, no_blur = true, no_dim = true })")}, &ok);
@@ -130,7 +130,7 @@ QVector<Surface> surfaces() {
   for (const QJsonValue &value : clients) {
     const QJsonObject client = value.toObject();
     const QString title = client.value(QStringLiteral("title")).toString();
-    if (client.value(QStringLiteral("class")).toString() != QStringLiteral("omacap") ||
+    if (client.value(QStringLiteral("class")).toString() != QStringLiteral("turin") ||
         !title.startsWith(kPinTitlePrefix + QLatin1Char(' ')) ||
         client.value(QStringLiteral("address")).toString().isEmpty())
       continue;

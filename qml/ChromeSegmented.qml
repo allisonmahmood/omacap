@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // A segmented choice: one of `options`, the chosen one filled with the accent. Each segment
 // is named `namePrefix + option`.

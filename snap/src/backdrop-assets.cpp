@@ -52,7 +52,7 @@ QString importBackdropAsset(const QString &file, QString &error) {
   buffer.setData(bytes);
   buffer.open(QIODevice::ReadOnly);
   if (!QImageReader(&buffer).canRead()) {
-    error = QStringLiteral("%1 is not an image OmaCap can read")
+    error = QStringLiteral("%1 is not an image Turin can read")
                 .arg(QFileInfo(file).fileName());
     return {};
   }

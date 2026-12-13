@@ -1,5 +1,5 @@
 /** @fileoverview inactive-hover.hpp's tracking area. Qt still enters the
- *  window under the pointer when OmaCap activates and leaves it when OmaCap
+ *  window under the pointer when Turin activates and leaves it when Turin
  *  resigns, around the hover delivered here; a gate on the window
  *  reconciles the two. */
 #include "inactive-hover.hpp"
@@ -19,8 +19,8 @@
 
 /// Where Qt's QNSView keeps the cursor its window asked for
 /// (QCocoaWindow::setWindowCursor). Qt shows it only from its own
-/// cursorUpdate:, which it drops unless OmaCap is active.
-@protocol OmaCapQtViewCursor
+/// cursorUpdate:, which it drops unless Turin is active.
+@protocol TurinQtViewCursor
 @property(nonatomic, readonly) NSCursor *cursor;
 @end
 
@@ -61,9 +61,9 @@ bool pointerOn(const QWidget &widget) {
 /// Filters the widget's window, ahead of Qt's dispatch to the widget, so
 /// the widget hears one enter per leave. An enter while the widget is under
 /// the mouse is a duplicate, and so is a leave while it is not. A leave
-/// while the pointer still rests on the view comes from OmaCap resigning,
+/// while the pointer still rests on the view comes from Turin resigning,
 /// not the pointer: it would drop the hover under the pointer, so it is
-/// dropped too. That holds whether or not OmaCap is active again by the
+/// dropped too. That holds whether or not Turin is active again by the
 /// time Qt delivers it.
 class HoverGate final : public QObject {
 public:
@@ -89,13 +89,13 @@ private:
 
 } // namespace
 
-/// The tracking area's owner for one view. Quiet while OmaCap is active, when
+/// The tracking area's owner for one view. Quiet while Turin is active, when
 /// Qt's own tracking area delivers the same events.
-@interface OmaCapInactiveHover : NSObject
+@interface TurinInactiveHover : NSObject
 - (instancetype)initWithWidget:(QWidget *)widget view:(NSView *)view;
 @end
 
-@implementation OmaCapInactiveHover {
+@implementation TurinInactiveHover {
   QPointer<QWidget> _widget;
   __weak NSView *_view;
   /// This has set the cursor since the pointer last left.
@@ -139,14 +139,14 @@ private:
 }
 
 /// Shows the cursor the window asked for, as Qt's cursorUpdate: does while
-/// OmaCap is active. Qt keeps none for the arrow. Sets it on every move:
-/// NSCursor.currentCursor is OmaCap's own, not the one on screen, which the
+/// Turin is active. Qt keeps none for the arrow. Sets it on every move:
+/// NSCursor.currentCursor is Turin's own, not the one on screen, which the
 /// active app may have changed since.
 - (void)showCursor {
   NSView *view = _view;
   if (!_widget || !_widget->isVisible() || ![view respondsToSelector:@selector(cursor)])
     return;
-  NSCursor *cursor = ((id<OmaCapQtViewCursor>)view).cursor;
+  NSCursor *cursor = ((id<TurinQtViewCursor>)view).cursor;
   [(cursor ? cursor : NSCursor.arrowCursor) set];
   _shown = YES;
 }
@@ -201,7 +201,7 @@ void hoverWhileInactive(QWidget &widget) {
   // The area holds its owner weakly; the view keeps the owner alive, and
   // both go with the view. NSTrackingCursorUpdate is not offered with
   // NSTrackingActiveAlways (NSTrackingArea.h), so moves set the cursor.
-  OmaCapInactiveHover *hover = [[OmaCapInactiveHover alloc] initWithWidget:&widget view:view];
+  TurinInactiveHover *hover = [[TurinInactiveHover alloc] initWithWidget:&widget view:view];
   objc_setAssociatedObject(view, hoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [view addTrackingArea:[[NSTrackingArea alloc]
                             initWithRect:NSZeroRect

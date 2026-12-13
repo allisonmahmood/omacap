@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's menu bar item: the app's only lasting UI, since
+/** @fileoverview Turin's menu bar item: the app's only lasting UI, since
  *  it has no Dock icon (LSUIElement). The app says what each item does; the
  *  menu bar only draws them and calls back. */
 #pragma once

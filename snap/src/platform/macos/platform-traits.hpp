@@ -52,14 +52,14 @@ inline QString platformKeyText(const QString &text) {
   return shown;
 }
 
-/// Where OmaCap keeps state between runs (`omacap/` under it):
+/// Where Turin keeps state between runs (`omacap/` under it):
 /// ~/Library/Application Support, or $OMACAP_STATE_DIR when set.
 [[nodiscard]] QString platformStateRoot();
 /// Where the user's config lives (`omacap/omacap.conf` under it): the state
 /// root, since QStandardPaths' config location on macOS is
 /// ~/Library/Preferences, which belongs to the system's plists.
 [[nodiscard]] QString platformConfigRoot();
-/// `caches`/omacap/run, the runtime directory omacapRuntimeDir() uses
+/// `caches`/omacap/run, the runtime directory turinRuntimeDir() uses
 /// without $OMACAP_RUNTIME_DIR, with it and `caches`/omacap each made or
 /// kept a private 0700 directory of this user's, never a link. Empty when
 /// either is not.

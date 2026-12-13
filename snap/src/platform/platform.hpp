@@ -7,10 +7,10 @@
 class QScreen;
 struct MonitorInfo;
 
-/// Starts OmaCap with `arguments`: a new process on Linux, the running app on
+/// Starts Turin with `arguments`: a new process on Linux, the running app on
 /// macOS, where a W handoff's request made off the GUI thread returns only
 /// once its editor is ready to replace the one handing off. Any thread.
-[[nodiscard]] bool launchOmacap(const QStringList &arguments);
+[[nodiscard]] bool launchTurin(const QStringList &arguments);
 /// Whether choosers need prepareChooserWindow() before they map. GUI thread only.
 [[nodiscard]] bool platformNeedsChooserPreparation();
 /// Before a chooser maps, when platformNeedsChooserPreparation(). Worker only.

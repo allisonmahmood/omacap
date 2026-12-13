@@ -7,10 +7,10 @@
  *  posted to it, and refused once the event loop has ended or the
  *  application has begun to go.
  *
- *  surfaces() reports this process's pins only. Until OmaCap.app runs every
- *  request in one process (T7), a pin in another OmaCap process is not seen.
+ *  surfaces() reports this process's pins only. Until Turin.app runs every
+ *  request in one process (T7), a pin in another Turin process is not seen.
  *
- *  A pin hovers while OmaCap is inactive (inactive-hover.hpp), so hovering
+ *  A pin hovers while Turin is inactive (inactive-hover.hpp), so hovering
  *  a preview shows its buttons and tooltips and holds its countdown without
  *  a click. */
 #include "pin-host.hpp"
@@ -39,7 +39,7 @@
 // AppKit tells the window server a panel must not activate its app only when
 // NSWindowStyleMaskNonactivatingPanel is there at creation. Qt creates the
 // panel without it, and adding it later leaves the panel activating.
-@interface NSWindow (OmaCapPinActivation)
+@interface NSWindow (TurinPinActivation)
 - (void)_setPreventsActivation:(BOOL)prevents;
 @end
 
@@ -59,7 +59,7 @@ NSView *pinView(const QWidget &pin) {
 }
 
 /// Floats the pin's panel over every app, Space and full-screen app, without
-/// ever activating OmaCap. Qt resets some of this when it recreates the
+/// ever activating Turin. Qt resets some of this when it recreates the
 /// window, so it runs on every show, before the window orders front.
 void configurePanel(QWidget &pin) {
   NSView *view = pinView(pin);
@@ -89,7 +89,7 @@ void configurePanel(QWidget &pin) {
     window.hasShadow = NO;
     window.colorSpace = NSColorSpace.sRGBColorSpace;
   } @catch (NSException *exception) {
-    qWarning("omacap: could not float pin window: %s", exception.reason.UTF8String);
+    qWarning("turin: could not float pin window: %s", exception.reason.UTF8String);
   }
 
   hoverWhileInactive(pin);
@@ -325,7 +325,7 @@ void configureWindow(QWidget &pin) {
 QString uniqueTitle() {
   // One process holds every pin, so the process id alone names none of them.
   static std::atomic<int> next = 0;
-  return QStringLiteral("omacap-pin %1-%2").arg(QCoreApplication::applicationPid()).arg(++next);
+  return QStringLiteral("turin-pin %1-%2").arg(QCoreApplication::applicationPid()).arg(++next);
 }
 
 bool prepare() { return true; }
@@ -411,7 +411,7 @@ bool focus(const QString &handle) {
       pin.activateWindow();
       return;
     }
-    // A non-activating panel takes the keyboard without activating OmaCap,
+    // A non-activating panel takes the keyboard without activating Turin,
     // so the app the user was in stays frontmost.
     [view.window makeFirstResponder:view];
     [view.window makeKeyAndOrderFront:nil];

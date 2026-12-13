@@ -1,6 +1,6 @@
 # Omasnap
 
-> Upstream's README, kept as the reference for Omasnap's behaviour. OmaCap's
+> Upstream's README, kept as the reference for Omasnap's behaviour. Turin's
 > changes (its identity, look, record mode) are listed in [VENDORED.md](VENDORED.md).
 
 See the [changelog](CHANGELOG.md) for release highlights and unreleased changes.

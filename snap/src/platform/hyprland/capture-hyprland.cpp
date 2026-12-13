@@ -403,16 +403,16 @@ QString recognizeText(const QImage &image, QString &error) {
 QStringList captureNotificationArguments(const QString &message,
                                          const QString &imagePath) {
   // -p prints the new notification's id, which sendCaptureNotification keeps.
-  // The summary is "OmaCap", as each OmaCap notification's is: a recording
+  // The summary is "Turin", as each Turin notification's is: a recording
   // takes them down on Omarchy by that. The message is the body, which the
   // shell reads as markup.
   QString body = message.toHtmlEscaped();
   if (!imagePath.isEmpty())
     body += QStringLiteral("\nClick to edit");
   QStringList arguments{QStringLiteral("-p"), QStringLiteral("-g"), QStringLiteral(""),
-                        QStringLiteral("--app-name"), QStringLiteral("OmaCap"),
+                        QStringLiteral("--app-name"), QStringLiteral("Turin"),
                         QStringLiteral("-t"), QStringLiteral("4500"),
-                        QStringLiteral("OmaCap"), body};
+                        QStringLiteral("Turin"), body};
   if (!imagePath.isEmpty()) {
     const QString imageUrl =
         QUrl::fromLocalFile(imagePath).toString(QUrl::FullyEncoded);
@@ -426,13 +426,13 @@ QStringList captureNotificationArguments(const QString &message,
 }
 
 void sendCaptureNotification(const QString &message, const QString &imagePath) {
-  // A notification would show up in OmaCap's own recording.
+  // A notification would show up in Turin's own recording.
   if (recordingInProgress()) {
     qInfo().noquote() << message;
     return;
   }
   // One sent just before a recording could still be up once it starts: the
-  // recorder takes OmaCap's notifications file then and takes them down. A
+  // recorder takes Turin's notifications file then and takes them down. A
   // detached shell lists it there as sendNotification() does: under the
   // file's lock, it checks the marker again, appends `?`, sends within
   // notificationSendMs (killing a send that takes longer, so the lock is never

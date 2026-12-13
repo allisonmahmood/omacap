@@ -7,30 +7,30 @@
 - Commit: 6771b19de8bcead2b17c16b49f1a8a97445dd8e3 (2026-10-03)
 - Left out: the demo `assets/omasnap.gif` and `assets/omasnap.mp4`.
 
-OmaCap modifies this code freely. The bundled fonts keep their OFL licences and the Lucide
+Turin modifies this code freely. The bundled fonts keep their OFL licences and the Lucide
 icons their ISC licence (`assets/`).
 
-## What OmaCap changed
+## What Turin changed
 
-OmaCap runs beside a system Omasnap, so nothing runtime-visible is shared with it:
+Turin runs beside a system Omasnap, so nothing runtime-visible is shared with it:
 
-| | Omasnap | OmaCap |
+| | Omasnap | Turin |
 | --- | --- | --- |
-| App id, layer namespace, window class | `omasnap` | `omacap` |
-| Runtime files (snapshots, pins, handoffs, region memory) | `$XDG_RUNTIME_DIR/omasnap/` | `omacapRuntimeDir()/snap/` |
-| Capture instance lock | `…/omasnap.instance` | `omacapRuntimeDir()/snap/capture.lock` |
+| App id, layer namespace, window class | `omasnap` | `turin` |
+| Runtime files (snapshots, pins, handoffs, region memory) | `$XDG_RUNTIME_DIR/omasnap/` | `turinRuntimeDir()/snap/` |
+| Capture instance lock | `…/omasnap.instance` | `turinRuntimeDir()/snap/capture.lock` |
 | Recents | `~/.local/state/omasnap/recent` | `~/.local/state/omacap/recent` |
 | Config | `~/.config/omasnap/omasnap.conf` | `~/.config/omacap/omacap.conf` (same keys) |
 | Environment | `OMASNAP_*` | `OMACAP_*`; `OMARCHY_SCREENSHOT_DIR` is honoured after `[output] directory` |
-| Default filename | `screenshot-{date}_{time}-{app}` | `omacap-{date}_{time}-{app}` |
+| Default filename | `screenshot-{date}_{time}-{app}` | `turin-{date}_{time}-{app}` |
 | Self-spawns, notification "Click to edit" | `omasnap` | this executable |
 
-### OmaCap's look
+### Turin's look
 
-Screenshots wear OmaCap's look rather than Omasnap's fixed frame. `CaptureLook`
+Screenshots wear Turin's look rather than Omasnap's fixed frame. `CaptureLook`
 (`src/look.hpp`) holds the backdrop (Omarchy wallpaper, Omasnap's Slate and gradients,
 a colour, a chosen image, or Off), padding and corner radius as shares of the canvas
-width (OmaCap's video units: 7% and 1.5% by default), shadow strength (45%), glass
+width (Turin's video units: 7% and 1.5% by default), shadow strength (45%), glass
 (opaque, light 96%, or a custom opacity) and the canvas aspect (Auto, 16:9, 4:3, 1:1).
 `captureLayout()` is the one place the canvas, card and radius are computed, and
 `paintCaptureBase()` the one painter for backdrop, shadow and card, so the editor,
@@ -78,7 +78,7 @@ exports and spotlight sampling cannot disagree.
 ### Record mode and recordings
 
 - The picker has a Screenshot | Record switch (a click or V) and `--record-picker`
-  (internal; `omacap --record` uses it). In record mode a picked area gets a record bar
+  (internal; `turin --record` uses it). In record mode a picked area gets a record bar
   (`src/editor-record.cpp`) and Enter hands a `RecordRequest` to the video process
   (`src/record-picker.hpp`), starting one with `--record-request` if none answers. The
   overlay closes before the handoff completes. Microphone, camera and desktop audio
@@ -92,16 +92,16 @@ exports and spotlight sampling cannot disagree.
   tooltips) goes off screen until it ends, and none shown meanwhile maps
   (`RecordingConcealment`). A drag in progress is cancelled, and none starts.
   Desktop notifications are logged instead.
-- Every notification's summary is "OmaCap", with the message as its (escaped) body, so a
-  recording can take OmaCap's toasts down with `omarchy-shell notifications dismiss
-  OmaCap`. A detached shell sends it with `omarchy-notification-send -p`, bounded by
-  `timeout`, and lists it in `omacapRuntimeDir()/notifications` under that file's lock, as
+- Every notification's summary is "Turin", with the message as its (escaped) body, so a
+  recording can take Turin's toasts down with `omarchy-shell notifications dismiss
+  Turin`. A detached shell sends it with `omarchy-notification-send -p`, bounded by
+  `timeout`, and lists it in `turinRuntimeDir()/notifications` under that file's lock, as
   the video process's `sendNotification()` does: `?` before sending, then the id it prints.
 
 ### macOS
 
-Omasnap is Hyprland-only; OmaCap also builds this directory for macOS, as `OmaCap.app`
-(`../macos/`). `OMACAP_PLATFORM` picks `src/platform/hyprland` or `src/platform/macos`
+Omasnap is Hyprland-only; Turin also builds this directory for macOS, as `Turin.app`
+(`../macos/`). `TURIN_PLATFORM` picks `src/platform/hyprland` or `src/platform/macos`
 at link time. Shared code has no `#ifdef`: it branches only on the constants in each
 platform's `platform-traits.hpp`, which fold away, so the Hyprland build carries none of
 macOS.

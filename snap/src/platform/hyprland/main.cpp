@@ -129,8 +129,8 @@ QByteArray hyprctlOutput(const QStringList &arguments) {
 
 int snapMain(int argc, char **argv) {
   startupTimingMark("entered main");
-  QCoreApplication::setApplicationName(QStringLiteral("omacap"));
-  QCoreApplication::setApplicationVersion(QString::fromLatin1(OMACAP_VERSION));
+  QCoreApplication::setApplicationName(QStringLiteral("turin"));
+  QCoreApplication::setApplicationVersion(QString::fromLatin1(TURIN_VERSION));
   // Resolve editor presentation before Qt consumes its own command-line flags.
   QStringList rawArguments;
   for (int index = 0; index < argc; ++index)
@@ -153,8 +153,9 @@ int snapMain(int argc, char **argv) {
   // from the theme. `-platformtheme gtk3` on the command line still
   // overrides this for debugging.
   qputenv("QT_QPA_PLATFORMTHEME", "generic");
-  QGuiApplication::setDesktopFileName(QStringLiteral("omacap"));
+  QGuiApplication::setDesktopFileName(QStringLiteral("turin"));
   QApplication application(argc, argv);
+  application.setApplicationDisplayName(QStringLiteral("Turin"));
   startupTimingMark("QApplication constructed");
   // With the external desktop theme bypassed, Qt's default font would be
   // generic "Sans Serif 9"; pin what the theme used to install before any
@@ -211,7 +212,7 @@ int snapMain(int argc, char **argv) {
                                  : InstanceMode::Capture);
   startupTimingMark("instance lock acquired");
   if (lockResult.signalledPid != 0)
-    qInfo().noquote() << QStringLiteral("Asked the running OmaCap overlay (pid %1) to "
+    qInfo().noquote() << QStringLiteral("Asked the running Turin overlay (pid %1) to "
                                         "quit")
                              .arg(lockResult.signalledPid);
   if (!lockResult.proceed) {
@@ -362,8 +363,8 @@ int snapMain(int argc, char **argv) {
     editor.setWindowedBackdropOpaque(
         loadEditorWindowBackdropOpaque(defaultConfigPath()));
     editor.setWindowTitle(
-        filePath.isEmpty() ? QStringLiteral("omacap")
-                           : QStringLiteral("omacap %1")
+        filePath.isEmpty() ? QStringLiteral("turin")
+                           : QStringLiteral("turin %1")
                                  .arg(QFileInfo(filePath).fileName()));
     // Size to the visible selection, not the pristine canvas: a handed-off
     // capture keeps its whole monitor underneath, but the window should hug
@@ -450,8 +451,8 @@ int snapMain(int argc, char **argv) {
     rules->setFuture(QtConcurrent::run([floatingWindow] {
       hyprctlOutput({QStringLiteral("eval"), editorFloatRuleScript(floatingWindow)});
       hyprctlOutput({QStringLiteral("eval"),
-                     QStringLiteral("hl.window_rule({ name = \"omacap-editor-opaque\", "
-                                    "match = { title = \"^omacap( .+)?$\" }, opacity = 1 })")});
+                     QStringLiteral("hl.window_rule({ name = \"turin-editor-opaque\", "
+                                    "match = { title = \"^turin( .+)?$\" }, opacity = 1 })")});
     }));
     const int result = application.exec();
     // The closed editor may still be retaining its recent document. A fresh

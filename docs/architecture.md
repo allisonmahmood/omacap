@@ -1,6 +1,6 @@
-# How OmaCap fits together
+# How Turin fits together
 
-One `omacap` binary runs one of two apps, chosen in `src/main.cpp` before any
+One `turin` binary runs one of two apps, chosen in `src/main.cpp` before any
 `QApplication` exists:
 
 - **Capture and screenshots** (`snap/`, derived from [Omasnap](../snap/VENDORED.md)):
@@ -14,13 +14,13 @@ One `omacap` binary runs one of two apps, chosen in `src/main.cpp` before any
 
 | Command | Runs |
 | --- | --- |
-| `omacap`, `omacap --screenshot` | the capture overlay's smart capture |
-| `omacap shot.png` | the screenshot editor |
-| `omacap --record` | `record-key` to the video process; the picker in record mode (`--record-picker`) unless it stopped a recording or is busy. With no video process and an unfinished edit to recover, starts one on the recovery card instead |
-| `omacap --record-request <json>` | `record` to the video process, or starts one that records the request |
-| `omacap video.mp4` | `open` to the video process, or starts one with the video |
-| `omacap --export <job>` | the offscreen export worker |
-| `omacap --version` | prints the version |
+| `turin`, `turin --screenshot` | the capture overlay's smart capture |
+| `turin shot.png` | the screenshot editor |
+| `turin --record` | `record-key` to the video process; the picker in record mode (`--record-picker`) unless it stopped a recording or is busy. With no video process and an unfinished edit to recover, starts one on the recovery card instead |
+| `turin --record-request <json>` | `record` to the video process, or starts one that records the request |
+| `turin video.mp4` | `open` to the video process, or starts one with the video |
+| `turin --export <job>` | the offscreen export worker |
+| `turin --version` | prints the version |
 
 A video process that loses the race for the video lock forwards its arguments to the one
 that won, so a request or file is acted on once. It keeps trying for up to ten seconds, since
@@ -31,7 +31,7 @@ and 0 otherwise.
 
 ## Recording, end to end
 
-1. `omacap --record` asks the video process first (`record-key`). If it is recording it
+1. `turin --record` asks the video process first (`record-key`). If it is recording it
    stops and the command exits. Otherwise the session ends (asking first when that loses
    unsaved edits) and the command opens the picker in record mode. With no video process
    running and an earlier session left unfinished, the command starts one on the recovery
@@ -42,12 +42,12 @@ and 0 otherwise.
    then records the monitor through the portal, cropped to the area before encoding, so
    nothing outside the area is ever saved. Its recording chrome stays outside the area, or on
    another monitor, or is not shown. From the request until the capture worker has exited,
-   `recordingMarkerPath()` lists both processes and no other OmaCap surface shows.
+   `recordingMarkerPath()` lists both processes and no other Turin surface shows.
 4. After stopping, the video process shows its card, then the editor on request.
 
-## Keeping OmaCap out of its own recordings
+## Keeping Turin out of its own recordings
 
-Hyprland can't leave a surface out of a screen capture, so nothing OmaCap paints may be
+Hyprland can't leave a surface out of a screen capture, so nothing Turin paints may be
 in the encoded pixels. `Recorder` (`src/recorder.*`) and its worker (`scripts/capture.py`)
 make that hold:
 
@@ -91,15 +91,15 @@ make that hold:
   has exited.
 - **Notifications.** None is sent while the marker lists a running process. A `record` or
   `open` refused during a capture is shown by the video process once it has ended. One shown
-  just before a capture could still be up, so every OmaCap process lists each in
+  just before a capture could still be up, so every Turin process lists each in
   `notificationIdsPath()` under a lock on that file (`sendNotification()`): `?` before sending
   with `omarchy-notification-send -p`, which is given two seconds, then the id it prints. A
   recording takes the list as soon as its marker is written. A sender that holds the lock past
-  its bound leaves the list unknown, so the recording refuses to start instead ("OmaCap is busy
+  its bound leaves the list unknown, so the recording refuses to start instead ("Turin is busy
   showing a notification; try again."). Then it takes the toasts down before showing anything.
   Omarchy's shell ignores a close, and keeps a toast up for as long as it is hovered, so the
-  recording runs `omarchy-shell notifications dismiss OmaCap`: it takes down every toast whose
-  summary holds "OmaCap", hovered or not, and every OmaCap notification's summary is "OmaCap".
+  recording runs `omarchy-shell notifications dismiss Turin`: it takes down every toast whose
+  summary holds "Turin", hovered or not, and every Turin notification's summary is "Turin".
   Each id is also closed over D-Bus, for other daemons. Only when the dismiss isn't answered
   does the countdown also last until six seconds after the newest, when Omarchy's shell lets a
   toast nobody hovers expire. A `?` with no id after it (a send that timed out) may yet reach a
@@ -160,7 +160,7 @@ exit answers no command; its caller starts a video process of its own.
 `recordingMarkerPath()` lists one decimal PID per line: the video process, then its capture
 worker once that runs. It exists from the moment a recording is requested until the worker
 has exited, and is written whole (aside, then renamed over the old one); a recording that
-can't write it fails. While any process it lists runs, no other OmaCap surface shows: the
+can't write it fails. While any process it lists runs, no other Turin surface shows: the
 picker, previews, pins and notifications. Only the video lock's holder writes it, so a new
 owner removes one left behind by a crash once nothing it lists runs any more.
 
@@ -213,7 +213,7 @@ capture. Each surface is a QML item it hosts in a window it owns:
   unless it is kept or exporting, and can't be closed while exporting. Closing or fading
   ends the session; the recording itself stays in Videos.
 - **Recovery card**: a video process started without a request or file (as
-  `omacap --record` does when one is left) offers the newest earlier session's unfinished
+  `turin --record` does when one is left) offers the newest earlier session's unfinished
   edit on the same card. Recover (E or Enter) opens it in the editor. Discard (D or Delete)
   deletes it; a recording it edits stays in Videos. Not now (X or Esc), fading, or starting
   a new recording ends the offer; the edit stays recoverable until it is recovered and its

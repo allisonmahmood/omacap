@@ -22,11 +22,11 @@ printf 'XDG_VIDEOS_DIR="%s/videos"\nXDG_PICTURES_DIR="%s/pictures"\n' "$test_sta
     >"$test_state/config/user-dirs.dirs"
 unset OMARCHY_SCREENSHOT_DIR
 # Synthetic audio/video and a generated wallpaper; no desktop devices are opened. A private
-# runtime directory keeps the recording marker and video socket away from a running OmaCap.
+# runtime directory keeps the recording marker and video socket away from a running Turin.
 XDG_DATA_HOME="$test_state/data" XDG_CONFIG_HOME="$test_state/config" \
     XDG_CACHE_HOME="$test_state/cache" TMPDIR="$test_state/tmp" QT_FORCE_STDERR_LOGGING=1 \
     OMACAP_RUNTIME_DIR="$test_state/runtime" \
-    "$repo/build/omacap-tests" -o -,txt \
+    "$repo/build/turin-tests" -o -,txt \
     -o "$repo/tests/out/results.xml",junitxml \
     2>&1 | tee "$repo/tests/out/results.txt"
 /usr/bin/python "$repo/tests/verify-sync.py"

@@ -55,7 +55,7 @@ struct ChromeTheme {
 };
 // NOLINTEND(misc-non-private-member-variables-in-classes)
 
-/// Omarchy's current directory, as OmaCap's video side finds it:
+/// Omarchy's current directory, as Turin's video side finds it:
 /// `$OMACAP_THEME_ROOT` (tests point it at a fixture), else
 /// `$XDG_STATE_HOME/omarchy/current`, else `~/.config/omarchy/current`.
 [[nodiscard]] QString omarchyCurrentDirectory();

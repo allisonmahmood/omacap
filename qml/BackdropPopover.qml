@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import OmaCap
+import Turin
 
 // The backdrop behind the recording: the Omarchy wallpaper, an image, or a colour.
 Popover {

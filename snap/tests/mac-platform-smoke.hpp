@@ -1,4 +1,4 @@
-/** @fileoverview macOS's own platform checks: where OmaCap's files go and
+/** @fileoverview macOS's own platform checks: where Turin's files go and
  *  that the runtime directory fails closed, how key hints read (and that
  *  what they interpolate does not), what the command line refuses, and the
  *  system services: the clipboard, Vision's text recognition and the desktop

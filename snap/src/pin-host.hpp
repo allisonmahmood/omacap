@@ -47,7 +47,7 @@ void configureWindow(QWidget &pin);
 [[nodiscard]] bool prepare();
 /// Floats `pin`, keeps it on every workspace and strips its decoration.
 [[nodiscard]] bool adopt(const Surface &pin);
-/// Every open pin, from every OmaCap process.
+/// Every open pin, from every Turin process.
 [[nodiscard]] QVector<Surface> surfaces();
 [[nodiscard]] QVector<Monitor> monitors();
 [[nodiscard]] std::optional<QPoint> pointer();

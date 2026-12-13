@@ -370,7 +370,7 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
                              const QRectF &selection, const QSizeF &targetSize);
 /** Creates or repairs a private directory owned by the current user. */
 [[nodiscard]] bool ensurePrivateDirectory(const QString &path);
-/** OmaCap's private screenshot runtime directory, `omacapRuntimeDir()/snap`,
+/** Turin's private screenshot runtime directory, `turinRuntimeDir()/snap`,
  *  or empty on failure. */
 [[nodiscard]] QString secureRuntimeDirectory();
 /**
@@ -397,7 +397,7 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
                               QFileDevice::Permissions permissions = {});
 /**
  * Moves a finished export into the screenshots directory as
- * `omacap-<yyyy-MM-dd_HH-mm-ss>[-<appSlug>].png`. The date leads so the
+ * `turin-<yyyy-MM-dd_HH-mm-ss>[-<appSlug>].png`. The date leads so the
  * folder always sorts chronologically. The private snapshot becomes a file
  * for sharing, with the umask's permissions.
  */
@@ -449,7 +449,7 @@ bool removeEditorHandoff(const QString &path, const QString &token);
                                          QString &error);
 [[nodiscard]] QString recognizeText(const QImage &image, QString &error);
 /** What a capture notification hands the desktop. Linux: the
- *  omarchy-notification-send argv, the summary "OmaCap" and the message as
+ *  omarchy-notification-send argv, the summary "Turin" and the message as
  *  the body; with an image, the click command follows --exec as separate
  *  words (program, then file URL) and nothing else comes after it, since
  *  --exec consumes the rest of the line unparsed. macOS: the toast's message,
@@ -458,8 +458,8 @@ bool removeEditorHandoff(const QString &path, const QString &token);
 captureNotificationArguments(const QString &message,
                              const QString &imagePath = {});
 /** Tells the user: a desktop notification on Linux, a toast on macOS. Linux
- *  also lists it in OmaCap's notifications file, so a recording that starts
- *  soon after can take it down, and while OmaCap records logs the message
+ *  also lists it in Turin's notifications file, so a recording that starts
+ *  soon after can take it down, and while Turin records logs the message
  *  instead. Never waits. Any thread. */
 void sendCaptureNotification(const QString &message,
                              const QString &imagePath = {});

@@ -8,7 +8,7 @@
 #include <QString>
 #include <optional>
 
-// Where the recording chrome may go. Once a recording starts, nothing OmaCap paints may land
+// Where the recording chrome may go. Once a recording starts, nothing Turin paints may land
 // in the encoded area, so the HUD and outline stay outside a guard around it: beside the area
 // on its monitor, else on another monitor, else nowhere. The countdown is centred on the area;
 // it is gone before the first kept frame (see Recorder).
@@ -41,7 +41,7 @@ RecordingLayout layoutRecording(const RecordRequest &request, const QList<Monito
 std::optional<QJsonObject> requestedDisplay(const RecordRequest &request,
                                             const QByteArray &monitorsJson);
 
-// The key that runs `omacap --record`, from `hyprctl binds -j`, e.g. "Super + Alt + R".
-// Binds made in Lua configs only expose their description, so one naming OmaCap and
+// The key that runs `turin --record`, from `hyprctl binds -j`, e.g. "Super + Alt + R".
+// Binds made in Lua configs only expose their description, so one naming Turin and
 // recording counts too. Empty when there is none.
 QString recordHotkey(const QByteArray &bindsJson);

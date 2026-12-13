@@ -239,7 +239,7 @@ class Integration : public QObject {
     void importAudioTracks_data() {
         QTest::addColumn<QString>("fixture");
         QTest::addColumn<bool>("desktop");
-        QTest::newRow("omacap-recording")
+        QTest::newRow("turin-recording")
             << QDir::current().absoluteFilePath("tests/out/sparse-tracks.mkv") << true;
         QTest::newRow("alternative-language")
             << QDir::current().absoluteFilePath("tests/out/alternate-audio.mkv") << false;
@@ -332,7 +332,7 @@ class Integration : public QObject {
         s.stage.setWindowed(false);
         QTRY_VERIFY(s.stage.editorWindow() != window);
         QCOMPARE(s.stage.editor(), editor);
-        // No OmaCap pixels while a countdown or recording runs.
+        // No Turin pixels while a countdown or recording runs.
         for (const QString phase : {"countdown", "recording", "stopping"}) {
             b.status(phase);
             QVERIFY(!s.stage.editorWindow()->isVisible());
@@ -1465,16 +1465,19 @@ class Integration : public QObject {
         const auto binds = [](QJsonArray list) { return QJsonDocument(list).toJson(); };
         QCOMPARE(::recordHotkey(binds({QJsonObject{{"modmask", 64}, {"key", "r"},
                                                    {"dispatcher", "exec"},
-                                                   {"arg", "omacap --screenshot"}},
+                                                   {"arg", "turin --screenshot"}},
                                        QJsonObject{{"modmask", 72}, {"key", "r"},
                                                    {"dispatcher", "exec"},
-                                                   {"arg", "uwsm app -- omacap --record"},
+                                                   {"arg", "uwsm app -- turin --record"},
                                                    {"submap", ""}}})),
                  QString("Super + Alt + R"));
+        QCOMPARE(::recordHotkey(binds({QJsonObject{{"key", "PRINT"}, {"dispatcher", "exec"},
+                                                   {"arg", "omacap --record"}}})),
+                 QString("Print"));
         // Lua binds only describe themselves.
         QCOMPARE(::recordHotkey(binds({QJsonObject{{"modmask", 65}, {"key", "PRINT"},
                                                    {"dispatcher", "__lua"}, {"arg", "272"},
-                                                   {"description", "Record with OmaCap"}}})),
+                                                   {"description", "Record with Turin"}}})),
                  QString("Super + Shift + Print"));
         QCOMPARE(::recordHotkey(binds({QJsonObject{{"modmask", 8}, {"key", "PRINT"},
                                                    {"dispatcher", "__lua"},
@@ -1582,7 +1585,7 @@ class Integration : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(b.phase(), QString("idle"), 10000);
         QFile::remove(first);
     }
-    // Without a marker, nothing would keep OmaCap's other surfaces out of the recording.
+    // Without a marker, nothing would keep Turin's other surfaces out of the recording.
     void unwritableMarker() {
         Theme t;
         Frames f;
@@ -1590,11 +1593,11 @@ class Integration : public QObject {
         QVERIFY(QDir().mkpath(recordingMarkerPath())); // can't be replaced by a file
         const QString error = b.startRecording(syntheticRequest(), true);
         QVERIFY(QDir().rmdir(recordingMarkerPath()));
-        QVERIFY2(error.startsWith("OmaCap can't record: "), qPrintable(error));
+        QVERIFY2(error.startsWith("Turin can't record: "), qPrintable(error));
         QCOMPARE(b.phase(), QString("idle"));
         QVERIFY(b.sessionPath().isEmpty());
     }
-    // OmaCap's notifications are listed under a lock that no sender holds for long: a send that
+    // Turin's notifications are listed under a lock that no sender holds for long: a send that
     // fails is taken back, and one that hangs is given up on in time and stays listed, as it may
     // be up all the same. A lock held past that leaves what is on screen unknown, so a recording
     // refuses to start rather than take the list unlocked, before it runs a worker.
@@ -1612,11 +1615,11 @@ class Integration : public QObject {
         qputenv("PATH", QFile::encodeName(bin.path()) + ":" + path);
         const auto restorePath = qScopeGuard([&] { qputenv("PATH", path); });
         QFile::remove(notificationIdsPath());
-        QVERIFY(!sendNotification({"OmaCap", "fails"}));
+        QVERIFY(!sendNotification({"Turin", "fails"}));
         QCOMPARE(QFileInfo(notificationIdsPath()).size(), 0);
         QElapsedTimer sending;
         sending.start();
-        QVERIFY(!sendNotification({"OmaCap", "hangs"}));
+        QVERIFY(!sendNotification({"Turin", "hangs"}));
         QVERIFY(sending.elapsed() < notificationSendMs + 500);
 
         // A `?` that no id follows is one that may be up without an id, as the hung one is.
@@ -1652,7 +1655,7 @@ class Integration : public QObject {
         QElapsedTimer waited;
         waited.start();
         QCOMPARE(b.startRecording(syntheticRequest(), true),
-                 QString("OmaCap is busy showing a notification; try again."));
+                 QString("Turin is busy showing a notification; try again."));
         QVERIFY(waited.elapsed() >= notificationSendMs);
         QCOMPARE(b.phase(), QString("idle"));
         QVERIFY(!QFile::exists(recordingMarkerPath()));
@@ -1716,7 +1719,7 @@ class Integration : public QObject {
         QTRY_COMPARE(exits.count(), 2);
         QCOMPARE(exits[1][0].toInt(), 0);
     }
-    // How the video owner answers `omacap --record`, the capture overlay and opened files.
+    // How the video owner answers `turin --record`, the capture overlay and opened files.
     void ownerCommands() {
         Theme t;
         Frames f;
@@ -1779,22 +1782,22 @@ class Integration : public QObject {
         QCOMPARE(refused["ok"].toBool(), false);
         QVERIFY(refused["deferred"].toBool());
         QCOMPARE(refused["error"].toString(),
-                 QString("OmaCap is recording, so it can't start another recording."));
+                 QString("Turin is recording, so it can't start another recording."));
         const QString video = QDir::current().absoluteFilePath("tests/out/delayed.mkv");
         const QJsonObject open{{"cmd", "open"}, {"path", video}};
         QCOMPARE(ask(open)["deferred"].toBool(), true);
         auto forwarded = QtConcurrent::run([open] { return forwardToVideoOwner(open); });
         QTRY_VERIFY(forwarded.isFinished());
         QCOMPARE(forwarded.result(), std::optional(1));
-        QVERIFY(!sendNotification({"OmaCap", "Recorded if it were shown."}));
+        QVERIFY(!sendNotification({"Turin", "Recorded if it were shown."}));
         QTest::qWait(300);
         QVERIFY(notified().isEmpty());
         QCOMPARE(ask(recordKey)["action"].toString(), QString("stopped"));
         QTRY_COMPARE_WITH_TIMEOUT(b.phase(), QString("idle"), 10000);
-        const QString didntOpen = "OmaCap was recording, so it didn't open delayed.mkv.";
+        const QString didntOpen = "Turin was recording, so it didn't open delayed.mkv.";
         QTRY_COMPARE(notified(),
                      (QStringList{didntOpen, didntOpen,
-                                  "OmaCap was recording, so it didn't start another recording."}));
+                                  "Turin was recording, so it didn't start another recording."}));
         // Each is listed, for the next recording to take down.
         QFile shown(notificationIdsPath());
         QVERIFY(shown.open(QIODevice::ReadOnly));
@@ -1820,7 +1823,7 @@ class Integration : public QObject {
         };
         edit();
         QCOMPARE(ask(recordKey)["action"].toString(), QString("busy"));
-        QCOMPARE(ask(record)["error"].toString(), QString("OmaCap is busy."));
+        QCOMPARE(ask(record)["error"].toString(), QString("Turin is busy."));
         QCOMPARE(ask(open)["ok"].toBool(), false);
         QVERIFY(b.dirty());
         replace = true;
@@ -1842,7 +1845,7 @@ class Integration : public QObject {
         QVERIFY(owner.acquire());
         QProcess loser;
         loser.setProcessChannelMode(QProcess::ForwardedChannels);
-        loser.start(QCoreApplication::applicationDirPath() + "/omacap",
+        loser.start(QCoreApplication::applicationDirPath() + "/turin",
                     {QDir::current().absoluteFilePath("tests/out/delayed.mkv")});
         QVERIFY(loser.waitForStarted());
         QTest::qWait(1500); // it found the lock taken and nobody listening
@@ -2160,8 +2163,8 @@ class Integration : public QObject {
 };
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    app.setApplicationName("omacap-tests");
-    app.setOrganizationName("OmaCap");
+    app.setApplicationName("turin-tests");
+    app.setOrganizationName("Turin");
     if (app.arguments().contains("--export"))
         return exportRecording(app.arguments().last());
     QQuickStyle::setStyle("Basic");

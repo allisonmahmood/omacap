@@ -1,8 +1,8 @@
-# Omasnap-derived core, built as part of OmaCap (see VENDORED.md).
-# Shared sources build on every platform. OMACAP_PLATFORM picks, at link time,
+# Omasnap-derived core, built as part of Turin (see VENDORED.md).
+# Shared sources build on every platform. TURIN_PLATFORM picks, at link time,
 # the directory under src/platform whose files define what the shared headers
 # declare for that desktop.
-if(OMACAP_PLATFORM STREQUAL "hyprland")
+if(TURIN_PLATFORM STREQUAL "hyprland")
 find_package(PkgConfig REQUIRED)
 find_package(LayerShellQt REQUIRED)
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
@@ -52,7 +52,7 @@ set(OMASNAP_PLATFORM_LIBS
   PkgConfig::WaylandClient
   PkgConfig::Libdeflate
 )
-elseif(OMACAP_PLATFORM STREQUAL "macos")
+elseif(TURIN_PLATFORM STREQUAL "macos")
 # No package manager to lean on: build libdeflate into the app.
 include(FetchContent)
 FetchContent_Declare(libdeflate
@@ -207,13 +207,13 @@ target_precompile_headers(omasnap-core PRIVATE
 target_include_directories(omasnap-core PUBLIC
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${OMACAP_PLATFORM}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${TURIN_PLATFORM}"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
 )
 target_compile_features(omasnap-core PUBLIC cxx_std_23)
 target_compile_options(omasnap-core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(omasnap-core PUBLIC
-  omacap-ipc
+  turin-ipc
   Qt6::Concurrent
   Qt6::Core
   Qt6::Gui
@@ -222,9 +222,9 @@ target_link_libraries(omasnap-core PUBLIC
 )
 
 # Public so every target that links the core, or reuses its precompiled header, sees the same version.
-target_compile_definitions(omasnap-core PUBLIC OMACAP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(omasnap-core PUBLIC TURIN_VERSION="${PROJECT_VERSION}")
 
-if(BUILD_TESTING AND OMACAP_PLATFORM STREQUAL "hyprland")
+if(BUILD_TESTING AND TURIN_PLATFORM STREQUAL "hyprland")
 qt_add_executable(omasnap-smoke
   tests/scroll-focus-smoke.cpp
   tests/scroll-focus-smoke.hpp
@@ -294,8 +294,8 @@ endif()
 
 # The smoke suites that need no desktop, plus macOS's own platform checks.
 # The binary keeps itself out of ~/Library (mac-main.cpp).
-if(BUILD_TESTING AND OMACAP_PLATFORM STREQUAL "macos")
-qt_add_executable(omacap-mac-tests
+if(BUILD_TESTING AND TURIN_PLATFORM STREQUAL "macos")
+qt_add_executable(turin-mac-tests
   tests/mac-main.cpp
   tests/mac-platform-smoke.cpp
   tests/mac-platform-smoke.hpp
@@ -316,13 +316,13 @@ qt_add_executable(omacap-mac-tests
   tests/stroke-smoothing-smoke.cpp
   tests/stroke-smoothing-smoke.hpp
 )
-target_include_directories(omacap-mac-tests PRIVATE
+target_include_directories(turin-mac-tests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/tests"
 )
-target_compile_options(omacap-mac-tests PRIVATE -Wall -Wextra -Wpedantic)
-# omacap-mac-ui sends the notifications shared code asks for (macos/ui/toast.mm).
-target_link_libraries(omacap-mac-tests PRIVATE omasnap-core omacap-mac-ui Qt6::Test)
-target_precompile_headers(omacap-mac-tests REUSE_FROM omasnap-core)
-add_test(NAME omacap-mac-tests COMMAND omacap-mac-tests)
-set_tests_properties(omacap-mac-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_compile_options(turin-mac-tests PRIVATE -Wall -Wextra -Wpedantic)
+# turin-mac-ui sends the notifications shared code asks for (macos/ui/toast.mm).
+target_link_libraries(turin-mac-tests PRIVATE omasnap-core turin-mac-ui Qt6::Test)
+target_precompile_headers(turin-mac-tests REUSE_FROM omasnap-core)
+add_test(NAME turin-mac-tests COMMAND turin-mac-tests)
+set_tests_properties(turin-mac-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

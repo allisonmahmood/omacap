@@ -484,7 +484,7 @@ public:
     return textSizePanelRect();
   }
   /// Record mode: the picker hands its area to the video process instead of
-  /// capturing it (`omacap --record` opens it so). V toggles it.
+  /// capturing it (`turin --record` opens it so). V toggles it.
   void setRecordMode(bool record);
   [[nodiscard]] bool recordModeForTest() const { return recordMode_; }
   [[nodiscard]] QPoint modeSwitchCenterForTest(bool record) const {

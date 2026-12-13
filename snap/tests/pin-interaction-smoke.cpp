@@ -327,7 +327,7 @@ bool runPinRevealSmoke(QString &error) {
 } // namespace
 
 namespace {
-/// Pins and previews conceal themselves while OmaCap records: the marker
+/// Pins and previews conceal themselves while Turin records: the marker
 /// must exist and name a live process, and a recorder that dies without
 /// removing it gives the cards back.
 bool runPinRecordingSmoke(QString &error) {
@@ -686,7 +686,7 @@ bool runPinInteractionSmoke(QString &error) {
   monitors.close();
   const QRect screen(0, 0, 1200, 900);
   const QRect origin(986, 773, 200, 113);
-  const CompositorPin older{QStringLiteral("omacap-pin older"),
+  const CompositorPin older{QStringLiteral("turin-pin older"),
                             QStringLiteral("0x222"), QRect(986, 640, 200, 113),
                             true, true};
   const auto pinsAt = [&](const QRect &rect) {
@@ -697,7 +697,7 @@ bool runPinInteractionSmoke(QString &error) {
     QJsonArray clients;
     for (const CompositorPin &pin : pinsAt(rect))
       clients.push_back(QJsonObject{
-          {QStringLiteral("class"), QStringLiteral("omacap")},
+          {QStringLiteral("class"), QStringLiteral("turin")},
           {QStringLiteral("title"), pin.title},
           {QStringLiteral("address"), pin.handle},
           {QStringLiteral("at"), QJsonArray{pin.rect.x(), pin.rect.y()}},

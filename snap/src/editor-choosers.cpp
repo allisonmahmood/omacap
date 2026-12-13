@@ -72,7 +72,7 @@ void CaptureEditor::openChooser(QDialog *dialog,
   // open() makes the dialog window modal and, on macOS, a sheet unless it was
   // window modal already. A windowed editor's chooser is a sheet on its
   // window. The overlay's has no parent, and there a sheet is an ordinary
-  // window, which cannot take the keyboard while OmaCap is inactive; a dialog
+  // window, which cannot take the keyboard while Turin is inactive; a dialog
   // is a panel, which can (overlay-surface-macos.mm).
   dialog->setWindowModality(windowedPresentation_ ? Qt::ApplicationModal : Qt::WindowModal);
   connect(this, &QObject::destroyed, dialog, &QObject::deleteLater);
@@ -145,7 +145,7 @@ void CaptureEditor::showSaveAsDialog(const QString &suggested) {
   auto *dialog = new QFileDialog(windowedPresentation_ ? this : nullptr,
                                  QStringLiteral("Save screenshot as"), suggested,
                                  QStringLiteral("PNG image (*.png)"));
-  dialog->setObjectName(QStringLiteral("omacap-save-as"));
+  dialog->setObjectName(QStringLiteral("turin-save-as"));
   dialog->resize(760, 520);
   dialog->setOption(QFileDialog::DontUseNativeDialog);
   dialog->setAcceptMode(QFileDialog::AcceptSave);

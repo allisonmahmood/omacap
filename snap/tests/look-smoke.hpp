@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's screenshot look: layout maths, persistence through
+/** @fileoverview Turin's screenshot look: layout maths, persistence through
  *  the operation log, and how the card is painted. */
 #pragma once
 

@@ -1,4 +1,4 @@
-/** @fileoverview Whether OmaCap's video process is counting down or
+/** @fileoverview Whether Turin's video process is counting down or
  *  recording, so nothing of the screenshot side shows up in the recording. */
 #pragma once
 
@@ -38,7 +38,7 @@ private:
   bool recording_ = false;
 };
 
-/// Keeps every window of this process out of OmaCap's recordings. While
+/// Keeps every window of this process out of Turin's recordings. While
 /// `recording` says one runs, each top-level window goes off screen, and one
 /// shown meanwhile never reaches it; popups and tooltips close. A drag in
 /// progress is cancelled, taking its icon with it, and windows off screen

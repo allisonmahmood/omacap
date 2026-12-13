@@ -5,7 +5,7 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>OmaCap</string>
+  <string>Turin</string>
   <!-- Open With in Finder, and images dropped on the app. -->
   <key>CFBundleDocumentTypes</key>
   <array>
@@ -35,7 +35,7 @@
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>OmaCap</string>
+  <string>Turin</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -51,6 +51,6 @@
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>OmaCap captures your screen when you take a screenshot, so you can annotate, copy and save it.</string>
+  <string>Turin captures your screen when you take a screenshot, so you can annotate, copy and save it.</string>
 </dict>
 </plist>

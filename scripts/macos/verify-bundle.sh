@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves an OmaCap.app stands alone, so it runs on a Mac that has never seen a build:
+# Proves a Turin.app stands alone, so it runs on a Mac that has never seen a build:
 #   1. every library and rpath in every Mach-O resolves inside the bundle or to the system,
 #      and the Cocoa platform plugin is bundled
 #   2. every Mach-O is arm64 only, built for macOS 15.0 or earlier
@@ -8,16 +8,16 @@
 #      outside the bundle, /System or /usr/lib while it does
 #   5. Info.plist names dev.omacap.OmaCap as a menu bar app (LSUIElement) for macOS 15.0
 # Runs every check, then exits 1 if any failed.
-# Usage: scripts/macos/verify-bundle.sh path/to/OmaCap.app
+# Usage: scripts/macos/verify-bundle.sh path/to/Turin.app
 set -euo pipefail
 
-if [[ $# -ne 1 || ! -x $1/Contents/MacOS/OmaCap ]]; then
-  echo 'Usage: verify-bundle.sh path/to/OmaCap.app' >&2
+if [[ $# -ne 1 || ! -x $1/Contents/MacOS/Turin ]]; then
+  echo 'Usage: verify-bundle.sh path/to/Turin.app' >&2
   exit 2
 fi
 # Physical path: dyld reports the files it loads by their real paths.
 app=$(cd -- "$1" && pwd -P)
-exe=$app/Contents/MacOS/OmaCap
+exe=$app/Contents/MacOS/Turin
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 failed=0

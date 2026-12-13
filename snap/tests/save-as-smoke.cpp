@@ -61,7 +61,7 @@ template <typename Predicate> bool waitUntil(Predicate ready) {
 }
 QFileDialog *saveDialog() {
   for (QWidget *widget : QApplication::topLevelWidgets()) {
-    if (widget->objectName() == QStringLiteral("omacap-save-as"))
+    if (widget->objectName() == QStringLiteral("turin-save-as"))
       return qobject_cast<QFileDialog *>(widget);
   }
   return nullptr;

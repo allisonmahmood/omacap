@@ -23,7 +23,7 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget,
       window ? LayerShellQt::Window::get(window) : nullptr;
   if (!layer)
     return nullptr;
-  layer->setScope(QStringLiteral("omacap"));
+  layer->setScope(QStringLiteral("turin"));
   layer->setScreen(screen);
   layer->setLayer(LayerShellQt::Window::LayerOverlay);
   LayerShellQt::Window::Anchors anchors;

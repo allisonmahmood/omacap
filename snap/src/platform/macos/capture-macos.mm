@@ -47,9 +47,9 @@ constexpr std::int64_t kScreenCaptureKitTimeout = 5 * NSEC_PER_SEC;
 constexpr CGFloat kMinimumWindowExtent = 8;
 
 const QString kPermissionError = QStringLiteral(
-    "Screen capture failed: OmaCap needs the Screen Recording permission. Turn "
+    "Screen capture failed: Turin needs the Screen Recording permission. Turn "
     "it on in System Settings > Privacy & Security > Screen Recording, then "
-    "reopen OmaCap.");
+    "reopen Turin.");
 const QString kTimeoutError =
     QStringLiteral("Screen capture failed: ScreenCaptureKit did not answer within 5 s");
 const QString kDisplayChangedError =
@@ -195,16 +195,16 @@ NSArray<NSDictionary *> *onScreenWindows() {
       kCGNullWindowID));
 }
 
-/// Whether one of OmaCap's own windows (a pin, an overlay, a toast) shows
+/// Whether one of Turin's own windows (a pin, an overlay, a toast) shows
 /// on `monitor`, where a capture of it would catch it. Its menu bar item is
 /// none: the menu bar is no window's content, and the item shows on every
 /// display with one.
 bool hasOwnWindowOnDisplay(NSArray<NSDictionary *> *windows, const MonitorInfo &monitor) {
-  const pid_t omacap = getpid();
+  const pid_t turin = getpid();
   const int statusLayer = CGWindowLevelForKey(kCGStatusWindowLevelKey);
   for (NSDictionary *window in windows) {
     CGRect frame;
-    if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == omacap &&
+    if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == turin &&
         [window[(__bridge id)kCGWindowLayer] intValue] != statusLayer &&
         [window[(__bridge id)kCGWindowAlpha] doubleValue] > 0 &&
         CGRectMakeWithDictionaryRepresentation(
@@ -222,12 +222,12 @@ QVector<WindowTarget> windowTargets(NSArray<NSDictionary *> *windows,
                                     const MonitorInfo &monitor) {
   QVector<WindowTarget> targets;
   QHash<pid_t, QString> bundles;
-  const pid_t omacap = getpid();
+  const pid_t turin = getpid();
   const QRect bounds(QPoint(), monitor.geometry.size());
   for (NSDictionary *window in windows) {
     const pid_t owner = [window[(__bridge id)kCGWindowOwnerPID] intValue];
     // Apps' windows sit on layer 0; menus, the Dock and panels float above.
-    if (owner == omacap || [window[(__bridge id)kCGWindowLayer] intValue] != 0 ||
+    if (owner == turin || [window[(__bridge id)kCGWindowLayer] intValue] != 0 ||
         [window[(__bridge id)kCGWindowAlpha] doubleValue] <= 0)
       continue;
     CGRect frame;
@@ -350,10 +350,10 @@ SCDisplay *findDisplay(SCShareableContent *content, CGDirectDisplayID display) {
   return nil;
 }
 
-SCRunningApplication *findOmacap(SCShareableContent *content) {
-  const pid_t omacap = getpid();
+SCRunningApplication *findTurin(SCShareableContent *content) {
+  const pid_t turin = getpid();
   for (SCRunningApplication *application in content.applications) {
-    if (application.processID == omacap)
+    if (application.processID == turin)
       return application;
   }
   return nil;
@@ -421,14 +421,14 @@ struct ScreenshotAnswer {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
 };
 
-/// Starts capturing `display` at `pixels`, leaving out `omacap`'s windows
+/// Starts capturing `display` at `pixels`, leaving out `turin`'s windows
 /// when it is set.
 std::shared_ptr<ScreenshotAnswer> startScreenshot(SCDisplay *display,
-                                                  SCRunningApplication *omacap,
+                                                  SCRunningApplication *turin,
                                                   QSize pixels) {
   SCContentFilter *filter =
       [[SCContentFilter alloc] initWithDisplay:display
-                         excludingApplications:omacap ? @[ omacap ] : @[]
+                         excludingApplications:turin ? @[ turin ] : @[]
                               exceptingWindows:@[]];
   SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
   configuration.width = static_cast<size_t>(pixels.width());
@@ -509,10 +509,10 @@ Attempt captureOnce(const MonitorInfo &monitor, CaptureData &capture, bool inclu
   }
 
   // ScreenCaptureKit lists only apps with windows on screen: content kept
-  // from before a pin or a toast appeared may not know OmaCap, and would let
+  // from before a pin or a toast appeared may not know Turin, and would let
   // its windows into the capture. Such content is fetched anew.
   SCShareableContent *content = keptContent();
-  if (!content || !findDisplay(content, *display) || !findOmacap(content)) {
+  if (!content || !findDisplay(content, *display) || !findTurin(content)) {
     content = fetchContent(deadline, error);
     if (!content)
       return Attempt::Failed;
@@ -529,14 +529,14 @@ Attempt captureOnce(const MonitorInfo &monitor, CaptureData &capture, bool inclu
   // Listed after the content and just before the screenshot starts, so a
   // window shown during the fetch counts.
   NSArray<NSDictionary *> *windows = onScreenWindows();
-  SCRunningApplication *omacap = findOmacap(content);
-  if (!omacap && hasOwnWindowOnDisplay(windows, monitor)) {
-    error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not list OmaCap, so "
+  SCRunningApplication *turin = findTurin(content);
+  if (!turin && hasOwnWindowOnDisplay(windows, monitor)) {
+    error = QStringLiteral("Screen capture failed: ScreenCaptureKit did not list Turin, so "
                            "its own windows would show; try capturing again.");
     return Attempt::Failed;
   }
   const std::shared_ptr<ScreenshotAnswer> screenshot =
-      startScreenshot(target, omacap, monitor.pixelSize);
+      startScreenshot(target, turin, monitor.pixelSize);
 
   // While ScreenCaptureKit works.
   if (includeWindows) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds OmaCap.app and omacap-mac-tests (arm64, macOS 15+) into build-macos/, then runs the tests.
-# Usage: scripts/macos/build.sh [--no-test] [cmake --build arguments, e.g. --target OmaCap]
+# Builds Turin.app and turin-mac-tests (arm64, macOS 15+) into build-macos/, then runs the tests.
+# Usage: scripts/macos/build.sh [--no-test] [cmake --build arguments, e.g. --target Turin]
 # Qt: $OMACAP_QT_DIR, else $CMAKE_PREFIX_PATH, else the newest ~/omacap-deps/Qt/*/macos.
 # Official Qt only: Homebrew's links Homebrew's ICU and glib, which no other Mac has.
 set -euo pipefail
@@ -13,7 +13,7 @@ if [[ ${1:-} == --no-test ]]; then
   shift
 fi
 if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
-  echo 'OmaCap.app builds on an Apple silicon Mac.' >&2
+  echo 'Turin.app builds on an Apple silicon Mac.' >&2
   exit 1
 fi
 

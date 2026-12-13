@@ -331,19 +331,19 @@ for encoder in encoders:
     assert not errors and 0.9 < kept < 1.1, (errors, kept)
     # A display change ends the recording before it, though frames since have been encoded.
     start, changed, errors, kept, _ = watched_recording("display-change", change=rescale)
-    assert errors == ["The display changed, so OmaCap stopped recording."], errors
+    assert errors == ["The display changed, so Turin stopped recording."], errors
     assert (changed - start) / 1e9 - 0.5 < kept < (changed - start) / 1e9 + 0.04, (kept, changed - start)
 
     # A watch that gets no answers keeps nothing it hasn't seen.
     start, changed, errors, kept, _ = watched_recording("stalled-watch", change=stall)
-    assert errors == ["OmaCap couldn't check the display, so it stopped recording."], errors
+    assert errors == ["Turin couldn't check the display, so it stopped recording."], errors
     assert kept < (changed - start) / 1e9 + 0.04, (kept, changed - start)
 
     # The screen breaks off (as XDPH's does on a mode change) 0.15 s after a change the watch
     # hasn't reported yet: what is held back waits for it, so nothing since the change is kept.
     start, changed, errors, kept, _ = watched_recording(
         "screen-break", "--break-after", "screen:1.15", change=unseen_change, at=1.3)
-    assert errors == ["The screen stream ended, as it does when the display changes, so OmaCap "
+    assert errors == ["The screen stream ended, as it does when the display changes, so Turin "
                       "stopped recording."], errors
     assert kept < (changed - start) / 1e9 + 0.04, (kept, changed - start)
 
@@ -351,7 +351,7 @@ for encoder in encoders:
     start, _, errors, kept, path = watched_recording(
         "mic-break", "--mic", "test", "--desktop", "--camera", "test", "--break-after", "mic:1.2",
         change=lambda _: None)
-    assert errors == ["The microphone stopped working, so OmaCap stopped recording."], errors
+    assert errors == ["The microphone stopped working, so Turin stopped recording."], errors
     types = [s["codec_type"] for s in json.loads(subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)]))["streams"]]
     assert types == ["video", "video", "audio", "audio"] and 1.1 < kept < 1.3, (types, kept)

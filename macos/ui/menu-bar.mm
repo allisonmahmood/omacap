@@ -525,11 +525,11 @@ NSImage *statusImage() {
                            }];
   // Not image.template: that is a C++ keyword.
   [image setTemplate:YES];
-  image.accessibilityDescription = @"OmaCap";
+  image.accessibilityDescription = @"Turin";
   return image;
 }
 
-/// The pictures OmaCap opens (Info.plist lists the same), for the open
+/// The pictures Turin opens (Info.plist lists the same), for the open
 /// panel. UTType is found by name: the app does not link its framework.
 NSArray *imageTypes() {
   const Class type = NSClassFromString(@"UTType");
@@ -547,13 +547,13 @@ NSArray *imageTypes() {
 } // namespace
 
 /// The status item and its menu. GUI thread.
-@interface OmaCapMenuBar : NSObject <NSMenuDelegate>
+@interface TurinMenuBar : NSObject <NSMenuDelegate>
 - (instancetype)initWithActions:(MenuBarActions)actions hotkey:(QKeySequence)hotkey;
 /// Takes the item off the menu bar and closes what it opened, for good.
 - (void)remove;
 @end
 
-@implementation OmaCapMenuBar {
+@implementation TurinMenuBar {
   MenuBarActions _actions;
   QKeySequence _hotkey;
   NSStatusItem *_item;
@@ -570,9 +570,9 @@ NSArray *imageTypes() {
     _hotkey = std::move(hotkey);
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     _item.button.image = statusImage();
-    _item.button.toolTip = @"OmaCap";
+    _item.button.toolTip = @"Turin";
 
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"OmaCap"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Turin"];
     menu.delegate = self;
     _capture = [self add:@"Capture Screenshot" action:@selector(capture:) to:menu];
     [self add:@"Edit Clipboard Image" action:@selector(editClipboard:) to:menu];
@@ -581,7 +581,7 @@ NSArray *imageTypes() {
     _shortcut = [self add:@"" action:@selector(changeShortcut:) to:menu];
     _permission = [self add:@"" action:@selector(openOnboarding:) to:menu];
     [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *quit = [self add:@"Quit OmaCap" action:@selector(quit:) to:menu];
+    NSMenuItem *quit = [self add:@"Quit Turin" action:@selector(quit:) to:menu];
     quit.keyEquivalent = @"q";
     quit.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     [self refresh];
@@ -596,7 +596,7 @@ NSArray *imageTypes() {
   return item;
 }
 
-/// The titles that change: the shortcut, and whether OmaCap may capture.
+/// The titles that change: the shortcut, and whether Turin may capture.
 - (void)refresh {
   showShortcut(_capture, _hotkey);
   const QString shortcut =
@@ -615,11 +615,11 @@ NSArray *imageTypes() {
 /// Runs one of the app's actions once AppKit is done with the menu: what it
 /// starts (the picker, an editor) may run a while.
 - (void)run:(std::function<void()> MenuBarActions::*)action {
-  __weak OmaCapMenuBar *weakSelf = self;
+  __weak TurinMenuBar *weakSelf = self;
   QMetaObject::invokeMethod(
       qApp,
       [weakSelf, action] {
-        OmaCapMenuBar *menuBar = weakSelf;
+        TurinMenuBar *menuBar = weakSelf;
         if (menuBar && menuBar->_item && menuBar->_actions.*action)
           (menuBar->_actions.*action)();
       },
@@ -660,9 +660,9 @@ NSArray *imageTypes() {
   panel.allowsMultipleSelection = NO;
   panel.allowedContentTypes = imageTypes();
   _openPanel = panel;
-  __weak OmaCapMenuBar *weakSelf = self;
+  __weak TurinMenuBar *weakSelf = self;
   [panel beginWithCompletionHandler:^(NSModalResponse response) {
-    OmaCapMenuBar *menuBar = weakSelf;
+    TurinMenuBar *menuBar = weakSelf;
     if (!menuBar)
       return;
     menuBar->_openPanel = nil;
@@ -673,7 +673,7 @@ NSArray *imageTypes() {
     QMetaObject::invokeMethod(
         qApp,
         [weakSelf, path = QString::fromNSString(chosen)] {
-          OmaCapMenuBar *live = weakSelf;
+          TurinMenuBar *live = weakSelf;
           if (live && live->_item && live->_actions.onOpenFile)
             live->_actions.onOpenFile(path);
         },
@@ -684,9 +684,9 @@ NSArray *imageTypes() {
 - (void)changeShortcut:(id)sender {
   static_cast<void>(sender);
   if (!_recorder) {
-    __weak OmaCapMenuBar *weakSelf = self;
+    __weak TurinMenuBar *weakSelf = self;
     _recorder = new ShortcutRecorder(_hotkey, [weakSelf](const QKeySequence &chosen) {
-      OmaCapMenuBar *menuBar = weakSelf;
+      TurinMenuBar *menuBar = weakSelf;
       if (!menuBar || !menuBar->_actions.onHotkeyChanged ||
           !menuBar->_actions.onHotkeyChanged(chosen))
         return false;
@@ -726,7 +726,7 @@ NSArray *imageTypes() {
 namespace {
 
 /// The one menu bar item, while the application runs.
-OmaCapMenuBar *installed = nil;
+TurinMenuBar *installed = nil;
 
 void removeMenuBar() {
   [installed remove];
@@ -738,7 +738,7 @@ void removeMenuBar() {
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey) {
   if (!onCocoa() || installed)
     return;
-  installed = [[OmaCapMenuBar alloc] initWithActions:std::move(actions) hotkey:hotkey];
+  installed = [[TurinMenuBar alloc] initWithActions:std::move(actions) hotkey:hotkey];
   // Gone before the app's actions are: with the event loop, or, for an
   // application that never ran one, as the application goes.
   QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, removeMenuBar);

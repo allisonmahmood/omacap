@@ -1,4 +1,4 @@
-/** @fileoverview What OmaCap's command line asks the screenshot side to do,
+/** @fileoverview What Turin's command line asks the screenshot side to do,
  *  resolved the same way on every platform. */
 #pragma once
 

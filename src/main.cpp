@@ -23,20 +23,20 @@ int runSnap(char *program, const QStringList &args) {
 // One binary, two apps: Omasnap-derived capture and screenshots, and the video process that
 // records and edits (see docs/architecture.md).
 //
-//   omacap [--screenshot]        the capture overlay's smart capture
-//   omacap shot.png              the screenshot editor
-//   omacap --record              stop the recording, offer an unfinished edit, or pick an
+//   turin [--screenshot]        the capture overlay's smart capture
+//   turin shot.png              the screenshot editor
+//   turin --record              stop the recording, offer an unfinished edit, or pick an
 //                                area to record
-//   omacap --record-request JSON record a picked area (from the picker)
-//   omacap video.mp4             open a video in the editor
-//   omacap --export JOB          the offscreen export worker
-//   omacap --version
+//   turin --record-request JSON record a picked area (from the picker)
+//   turin video.mp4             open a video in the editor
+//   turin --export JOB          the offscreen export worker
+//   turin --version
 int main(int argc, char **argv) {
     QStringList args;
     for (int i = 1; i < argc; ++i)
         args << QString::fromLocal8Bit(argv[i]);
     if (args == QStringList{"--version"}) {
-        std::puts(OMACAP_VERSION);
+        std::puts(TURIN_VERSION);
         return 0;
     }
     if (args.contains("--export"))

@@ -1,17 +1,17 @@
 [Desktop Entry]
 Type=Application
-Name=OmaCap
+Name=Turin
 GenericName=Screen recorder, screenshot tool and demo editor
 Comment=Record or screenshot, then crop, style, annotate and export locally
-Exec=omacap %f
-Icon=omacap
+Exec=turin %f
+Icon=turin
 Terminal=false
 Categories=AudioVideo;Video;Recorder;
 MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;image/png;image/jpeg;image/webp;
 StartupNotify=true
-StartupWMClass=omacap
+StartupWMClass=turin
 Actions=record;
 
 [Desktop Action record]
 Name=Record screen
-Exec=omacap --record
+Exec=turin --record

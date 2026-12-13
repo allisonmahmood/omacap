@@ -1,4 +1,4 @@
-/** @fileoverview Where OmaCap keeps its files on macOS: state and config in
+/** @fileoverview Where Turin keeps its files on macOS: state and config in
  *  Application Support, runtime files in a private directory under Caches,
  *  never ~/Library/Preferences. Also the video process's side of video-ipc.h
  *  that shared code calls: macOS has no video process. */
@@ -42,14 +42,14 @@ QString runtimeDirUnder(const QString &caches) {
                                                                     : QString();
 }
 
-QString omacapRuntimeDir() {
-  // OMACAP_RUNTIME_DIR isolates test runs from a running OmaCap. macOS has
+QString turinRuntimeDir() {
+  // OMACAP_RUNTIME_DIR isolates test runs from a running Turin. macOS has
   // no XDG_RUNTIME_DIR; Caches is per user and never backed up.
   const QString override = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
   if (override.isEmpty())
     return runtimeDirUnder(userDirectory(NSCachesDirectory));
   // Relative, it would name a different directory in every working
-  // directory: the agent lock and socket of one OmaCap would not be where
+  // directory: the agent lock and socket of one Turin would not be where
   // another looks.
   if (!QDir::isAbsolutePath(override))
     return {};

@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // A floating panel on the overlay: popovers, the timeline dock, dialogs and the card. It
 // takes the clicks that land on it, so they never reach the preview underneath.

@@ -266,10 +266,10 @@ bool ensurePrivateDirectory(const QString &path) {
 }
 
 QString secureRuntimeDirectory() {
-  // OmaCap's runtime directory also holds the video process's socket, lock
+  // Turin's runtime directory also holds the video process's socket, lock
   // and recording marker; screenshot working files stay in their own corner.
   // An empty root (macOS refuses an unsafe one) must not become "./snap".
-  const QString root = omacapRuntimeDir();
+  const QString root = turinRuntimeDir();
   if (root.isEmpty())
     return {};
   const QString runtime = QDir(root).filePath(QStringLiteral("snap"));
@@ -1528,10 +1528,10 @@ QString launchPinnedCapture(
   }
   const QStringList arguments{lifetime == PinLifetime::Timed
                                   ? QStringLiteral("--preview") : QStringLiteral("--pin"), path};
-  // Only an injected launcher needs the program: launchOmacap() finds its
+  // Only an injected launcher needs the program: launchTurin() finds its
   // own, so a worker using it never touches QCoreApplication.
   if (!(launcher ? launcher(QCoreApplication::applicationFilePath(), arguments)
-                 : launchOmacap(arguments))) {
+                 : launchTurin(arguments))) {
     cleanup();
     error = copy ? QStringLiteral("Screenshot copied, but could not start pinned capture")
                  : QStringLiteral("Could not start pinned capture");

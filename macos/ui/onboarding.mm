@@ -1,4 +1,4 @@
-/** @fileoverview onboarding.hpp: one small window that says why OmaCap needs
+/** @fileoverview onboarding.hpp: one small window that says why Turin needs
  *  to record the screen and how to allow it, then gets out of the way the
  *  moment it is allowed. It floats, so its steps stay readable beside System
  *  Settings, and it is drawn in the chrome's colours under a title bar that
@@ -103,19 +103,19 @@ private:
 
 /// What a shell runs to reopen the bundle named by its $0 once process `pid`
 /// is gone: `open` on a running app would only bring it forward. It opens
-/// the bundle as Finder would, so the new OmaCap is LaunchServices' and the
+/// the bundle as Finder would, so the new Turin is LaunchServices' and the
 /// permission is its own, and gives up waiting after ten seconds.
 QString relaunchScript(qint64 pid) {
   return u"n=0; while /bin/kill -0 %1 2>/dev/null && [ $n -lt 100 ]; do /bin/sleep 0.1; "
          u"n=$((n+1)); done; exec /usr/bin/open \"$0\""_s.arg(pid);
 }
 
-/// Starts OmaCap again, as macOS wants after some grants, and quits this
+/// Starts Turin again, as macOS wants after some grants, and quits this
 /// one.
 void relaunchApp() {
   NSURL *bundle = NSBundle.mainBundle.bundleURL;
   if (![bundle.pathExtension isEqualToString:@"app"]) {
-    qWarning("OmaCap is not running from its app bundle: quit and open it again by hand");
+    qWarning("Turin is not running from its app bundle: quit and open it again by hand");
     return;
   }
   // The shell outlives this process, and takes the bundle as an argument,
@@ -123,7 +123,7 @@ void relaunchApp() {
   if (!QProcess::startDetached(u"/bin/sh"_s,
                                {u"-c"_s, relaunchScript(QCoreApplication::applicationPid()),
                                 QString::fromNSString(bundle.path)})) {
-    qWarning("Could not start the helper that reopens OmaCap");
+    qWarning("Could not start the helper that reopens Turin");
     return;
   }
   QCoreApplication::quit();
@@ -137,13 +137,13 @@ public:
                    Qt::WindowCloseButtonHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_QuitOnClose, false);
-    setWindowTitle(u"OmaCap"_s);
+    setWindowTitle(u"Turin"_s);
 
     settings_ = new PillButton(u"Open System Settings"_s, true, this);
-    relaunch_ = new PillButton(u"Relaunch OmaCap"_s, false, this);
+    relaunch_ = new PillButton(u"Relaunch Turin"_s, false, this);
     done_ = new PillButton(u"Done"_s, true, this);
     QObject::connect(settings_, &QAbstractButton::clicked, this, [] {
-      // The request puts OmaCap in the list, and prompts the first time;
+      // The request puts Turin in the list, and prompts the first time;
       // only the switch in System Settings grants.
       requestScreenCapturePermission();
       openScreenCaptureSettings();
@@ -219,7 +219,7 @@ protected:
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), theme.canvasSurface);
 
-    // OmaCap's mark: a viewfinder's corners around a point.
+    // Turin's mark: a viewfinder's corners around a point.
     painter.setPen(Qt::NoPen);
     painter.setBrush(chromeAlpha(theme.accent, 38));
     painter.drawRoundedRect(mark_, 12, 12);
@@ -311,9 +311,9 @@ private:
     y = place(granted_ ? u"Screen recording is on"_s : u"Allow screen recording"_s,
               headlineFont(24), inner, false, kSide, y) +
         8;
-    y = place(granted_ ? u"OmaCap can capture your screen. Take a screenshot from the menu bar "
+    y = place(granted_ ? u"Turin can capture your screen. Take a screenshot from the menu bar "
                          u"or with your shortcut."_s
-                       : u"OmaCap freezes your screen the instant you capture and finds the "
+                       : u"Turin freezes your screen the instant you capture and finds the "
                          u"windows on it, so picking a region or a window never waits. macOS "
                          u"asks your permission for that first."_s,
               chromeFont(13), inner, true, kSide, y) +
@@ -321,9 +321,9 @@ private:
     if (!granted_) {
       static const std::array kSteps{
           u"Click <b>Open System Settings</b>."_s,
-          u"Turn on <b>OmaCap</b> under Privacy &amp; Security → <b>Screen &amp; System Audio "
+          u"Turn on <b>Turin</b> under Privacy &amp; Security → <b>Screen &amp; System Audio "
           u"Recording</b>."_s,
-          u"Come back here. If macOS asks you to quit and reopen, click <b>Relaunch OmaCap</b>."_s,
+          u"Come back here. If macOS asks you to quit and reopen, click <b>Relaunch Turin</b>."_s,
       };
       constexpr qreal padding = 16;
       constexpr qreal number = 22;

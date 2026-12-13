@@ -294,7 +294,7 @@ qreal toolbarScale(qreal availableWidth, qreal rowWidth = kToolbarWidth) {
   return std::min<qreal>(
       1.0, std::max<qreal>(0.1, (availableWidth - sideMargins) / rowWidth));
 }
-/// Omasnap's row, without OmaCap's frame and glass buttons. The band above
+/// Omasnap's row, without Turin's frame and glass buttons. The band above
 /// the image is sized for it, so the canvas sits where Omasnap puts it and a
 /// narrow window only scales the wider row a little further down.
 constexpr qreal kOmasnapToolbarWidth = 840;
@@ -821,7 +821,7 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
     if (mode != CaptureMode::File)
       seedLook();
   }
-  setWindowTitle(QStringLiteral("omacap"));
+  setWindowTitle(QStringLiteral("turin"));
   setWindowFlags(Qt::Window | Qt::FramelessWindowHint |
                  Qt::WindowStaysOnTopHint);
   setAttribute(Qt::WA_TranslucentBackground);
@@ -3640,13 +3640,13 @@ void CaptureEditor::handOffEditor(bool toWindow) {
       // image loaded, the pin document held), so one that cannot open leaves
       // this editor, and its edits, as they are.
       const bool launched = launcher ? launcher(program, arguments)
-                                    : launchOmacap(arguments);
+                                    : launchTurin(arguments);
       if (launched) {
         if (pinDocument)
           pinDocument->preserveForEditor();
         return QString();
       }
-      error = QStringLiteral("Could not start OmaCap");
+      error = QStringLiteral("Could not start Turin");
     }
     QFile::remove(path);
     QFile::remove(operationLogPath(path));

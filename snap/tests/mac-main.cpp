@@ -1,7 +1,7 @@
-/** @fileoverview omacap-mac-tests: the screenshot side's checks that need no
+/** @fileoverview turin-mac-tests: the screenshot side's checks that need no
  *  desktop, on macOS. Everything it writes stays under one temporary
  *  directory and the artifacts directory; it fails if ~/Library gained any of
- *  OmaCap's files while it ran. */
+ *  Turin's files while it ran. */
 #include "capture-state.hpp"
 #include "capture.hpp"
 #include "cut-mapping-smoke.hpp"
@@ -27,7 +27,7 @@
 #include <utility>
 
 namespace {
-/// Where OmaCap would put files in ~/Library: its own and, had a path gone
+/// Where Turin would put files in ~/Library: its own and, had a path gone
 /// through QStandardPaths' config or state location, Preferences.
 QStringList libraryPaths() {
   const QDir library(QDir::home().filePath(QStringLiteral("Library")));

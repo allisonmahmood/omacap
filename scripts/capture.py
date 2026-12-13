@@ -1,5 +1,5 @@
 #!/usr/bin/python
-"""OmaCap's recording worker. Records one monitor through the screen-cast portal, cropped to
+"""Turin's recording worker. Records one monitor through the screen-cast portal, cropped to
 the picked area before encoding, plus the chosen microphone, desktop audio and camera.
 
 JSON lines: events on stdout, commands on stdin. Times are CLOCK_MONOTONIC nanoseconds.
@@ -20,7 +20,7 @@ for: a stream that changes size ends the recording before any frame of the new s
 and one that breaks off (XDPH's does when the monitor's mode changes) ends it too; either way
 the file keeps what was recorded before.
 
-The recorded monitor must also keep the shape OmaCap placed its chrome for. A thread asks
+The recorded monitor must also keep the shape Turin placed its chrome for. A thread asks
 Hyprland about it every POLL seconds (--display is how it was when recording was requested), and
 a screen frame reaches the file only once an answer asked for after the frame was rendered
 still matched. An answer that differs ends the recording before the change. A stop drains what
@@ -216,7 +216,7 @@ class Display:
             elif state is not None:
                 self.changed = True
                 self.cut_back()
-                GLib.idle_add(interrupt, "The display changed, so OmaCap stopped recording.")
+                GLib.idle_add(interrupt, "The display changed, so Turin stopped recording.")
                 return
             self.wake.wait(POLL)
             self.wake.clear()
@@ -380,7 +380,7 @@ def interrupt(message):
 
 def request(name, values, options, done, timeout=25):
     global request_path, timeout_id
-    token = f"omacap_{os.getpid()}_{name}"
+    token = f"turin_{os.getpid()}_{name}"
     request_path = (
         "/org/freedesktop/portal/desktop/request/"
         + bus.get_unique_name()[1:].replace(".", "_")
@@ -508,10 +508,10 @@ def message(_, msg):
         # already show the change: the stop drains them once the display watch has caught up.
         cut.close()
         interrupt(
-            "The screen stream ended, as it does when the display changes, so OmaCap stopped recording."
+            "The screen stream ended, as it does when the display changes, so Turin stopped recording."
         )
     else:
-        interrupt(f"The {DEVICES[source]} stopped working, so OmaCap stopped recording.")
+        interrupt(f"The {DEVICES[source]} stopped working, so Turin stopped recording.")
 
 
 def opening(epoch):
@@ -554,7 +554,7 @@ def screen_events(pad, info, size):
     if (caps.get_value("width"), caps.get_value("height")) == size:
         return Gst.PadProbeReturn.OK
     cut.close()
-    GLib.idle_add(interrupt, "The display changed, so OmaCap stopped recording.")
+    GLib.idle_add(interrupt, "The display changed, so Turin stopped recording.")
     return Gst.PadProbeReturn.DROP
 
 
@@ -577,7 +577,7 @@ def written(pad, info, name):
         at = captured(pad, buf)
         if name == "screen" and cut.keeps(at) and not display.covers(at):
             display.cut_back()
-            GLib.idle_add(interrupt, "OmaCap couldn't check the display, so it stopped recording.")
+            GLib.idle_add(interrupt, "Turin couldn't check the display, so it stopped recording.")
         if not cut.keeps(at):
             return Gst.PadProbeReturn.DROP
     if name == "screen":
@@ -713,7 +713,7 @@ def start(node=None, props=None):
         desc += f"{source} ! identity name={name}_gate ! queue ! audioconvert ! audioresample ! audio/x-raw,rate=48000 ! opusenc ! taginject name={name}_title ! {hold} name={name}_hold ! mux.audio_{i} "
     try:
         pipeline = Gst.parse_launch(desc)
-        # Running time is CLOCK_MONOTONIC, the clock the compositor and OmaCap stamp with.
+        # Running time is CLOCK_MONOTONIC, the clock the compositor and Turin stamp with.
         clock = Gst.SystemClock.obtain()
         clock.set_property("clock-type", Gst.ClockType.MONOTONIC)
         pipeline.use_clock(clock)
@@ -783,7 +783,7 @@ def main():
             request(
                 "CreateSession",
                 [],
-                {"session_handle_token": f"omacap_session_{os.getpid()}"},
+                {"session_handle_token": f"turin_session_{os.getpid()}"},
                 created,
             )
         if not finished:

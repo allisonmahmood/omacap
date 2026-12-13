@@ -467,7 +467,7 @@ public:
       expired_ = true;
       close();
     });
-    // Out of sight, and out of reach, while OmaCap records: the card paints
+    // Out of sight, and out of reach, while Turin records: the card paints
     // nothing and takes no input, and a preview's countdown waits. The window
     // stays mapped where it is; its rule draws no border, shadow, blur or
     // dim, so a transparent card shows nothing.
@@ -1152,8 +1152,8 @@ protected:
         return {error, {}, {}};
       const QStringList arguments{QStringLiteral("--file"), document->path(),
                                    QStringLiteral("--pin-document"), document->path()};
-      if (!launchOmacap(arguments))
-        return {QStringLiteral("Could not start OmaCap"), {}, document};
+      if (!launchTurin(arguments))
+        return {QStringLiteral("Could not start Turin"), {}, document};
       return {{}, {}, document};
     }, {});
   }
@@ -1221,7 +1221,7 @@ protected:
 
   // The six-dot control starts a file drag. Its optional PNG and thumbnail
   // payloads are prepared on a worker so pointer input never encodes images.
-  // None starts while OmaCap records: the thumbnail is a window of its own,
+  // None starts while Turin records: the thumbnail is a window of its own,
   // which concealment would only cancel once it showed. A press queued
   // before the card stopped taking input could still get here.
   void beginFileDrag() {
@@ -1575,13 +1575,13 @@ QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime,
       image.load(path);
   }
   if (image.isNull()) {
-    qWarning("omacap: could not load pinned image %s", qUtf8Printable(path));
+    qWarning("turin: could not load pinned image %s", qUtf8Printable(path));
     return nullptr;
   }
 
   auto pin = std::make_unique<PinWindow>(std::move(image), path, pinFrameSize({}), lifetime);
   if (!pin->hasPinLock()) {
-    qWarning("omacap: could not lock pinned image %s", qUtf8Printable(path));
+    qWarning("turin: could not lock pinned image %s", qUtf8Printable(path));
     return nullptr;
   }
   PinWindow *window = pin.get();
@@ -1645,7 +1645,7 @@ QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime,
     }
     monitor->deleteLater();
     if (screen->isEmpty()) {
-      qWarning("omacap: could not determine the pin monitor after retries");
+      qWarning("turin: could not determine the pin monitor after retries");
       settle->deleteLater();
       watcher->deleteLater();
       return;
@@ -1670,7 +1670,7 @@ QWidget *openPinnedCapture(const QString &path, PinLifetime lifetime,
             rules->setFuture(QtConcurrent::run(&pinPool(), pinhost::prepare));
         });
       } else {
-        qWarning("omacap: could not configure floating pin window");
+        qWarning("turin: could not configure floating pin window");
         rules->deleteLater();
         if (onPrepareFailed)
           onPrepareFailed(*window);

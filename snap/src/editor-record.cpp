@@ -408,11 +408,11 @@ void CaptureEditor::startRecording() {
           if (!reply->value(QStringLiteral("ok")).toBool())
             error = reply->value(QStringLiteral("error"))
                         .toString(QStringLiteral("the recorder declined"));
-        } else if (!launchOmacap(
+        } else if (!launchTurin(
                        {QStringLiteral("--record-request"),
                         QString::fromUtf8(QJsonDocument(request.toJson())
                                               .toJson(QJsonDocument::Compact))})) {
-          error = QStringLiteral("could not start OmaCap's recorder");
+          error = QStringLiteral("could not start Turin's recorder");
         }
         if (!error.isEmpty())
           sendCaptureNotification(

@@ -1,4 +1,4 @@
-/** @fileoverview What OmaCap.app does with a command line once Qt is set
+/** @fileoverview What Turin.app does with a command line once Qt is set
  *  up (main.mm): hand it to the resident app, or be that app. */
 #pragma once
 
@@ -14,13 +14,13 @@ struct AppLaunch {
   /// for (Finder, `open`, --agent with nothing else).
   std::optional<CaptureRequest> request;
   /// Whether this process may become the resident app: LaunchServices
-  /// started it, or --agent asked. A terminal's OmaCap instead hands its
+  /// started it, or --agent asked. A terminal's Turin instead hands its
   /// request to one LaunchServices starts, so the Screen Recording
-  /// permission is OmaCap's rather than the terminal's.
+  /// permission is Turin's rather than the terminal's.
   bool resident = false;
 };
 
-/// Delivers `launch.request` to the resident OmaCap, starting it through
+/// Delivers `launch.request` to the resident Turin, starting it through
 /// LaunchServices when none runs, or, when `launch.resident`, becomes it:
 /// the menu bar item, the global hotkey and the agent socket, until the user
 /// quits. A command line LaunchServices cannot start one for exits 1 rather

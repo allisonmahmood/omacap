@@ -11,7 +11,7 @@
 #include <QThread>
 
 namespace {
-// The names QSettings and QStandardPaths file the video process's settings and sessions under.
+// Keep Qt's storage keys so preferences and unfinished edits survive the rename.
 void nameApp() {
     QCoreApplication::setApplicationName("omacap");
     QCoreApplication::setOrganizationName("OmaCap");
@@ -29,10 +29,11 @@ int runVideoApp(int argc, char **argv) {
     // platform theme skips loading GTK; choosers are Qt's own, styled from the Omarchy theme.
     qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
-    QGuiApplication::setDesktopFileName("omacap");
+    QGuiApplication::setDesktopFileName("turin");
     nameApp();
     QApplication app(argc, argv);
-    app.setApplicationVersion(QStringLiteral(OMACAP_VERSION));
+    app.setApplicationDisplayName("Turin");
+    app.setApplicationVersion(QStringLiteral(TURIN_VERSION));
     if (app.arguments().contains("--export")) {
         int i = app.arguments().indexOf("--export");
         return i + 1 < argc ? exportRecording(app.arguments()[i + 1]) : 2;
@@ -49,7 +50,7 @@ int runVideoApp(int argc, char **argv) {
         if (const auto forwarded = command ? forwardToVideoOwner(*command) : std::nullopt)
             return *forwarded;
         if (!command || deadline.hasExpired()) {
-            qWarning("OmaCap is already running.");
+            qWarning("Turin is already running.");
             return 1;
         }
         QThread::msleep(50);

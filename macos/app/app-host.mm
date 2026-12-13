@@ -1,6 +1,6 @@
-/** @fileoverview app-host.hpp. OmaCap.app stays resident in the menu bar
+/** @fileoverview app-host.hpp. Turin.app stays resident in the menu bar
  *  (LSUIElement): a command line, the global hotkey, the menu bar item,
- *  Finder's open requests and shared code's launchOmacap() all become
+ *  Finder's open requests and shared code's launchTurin() all become
  *  CaptureRequests that one router runs in this process, one capture or
  *  editor session at a time. Captures and image decoding run on workers, and
  *  a closed editor is deleted once its workers are done, so the GUI thread,
@@ -104,7 +104,7 @@ void activateApp() {
     [NSApp activate];
 }
 
-/// Puts OmaCap in the Dock and ⌘-Tab while a windowed editor is up, so it
+/// Puts Turin in the Dock and ⌘-Tab while a windowed editor is up, so it
 /// can be switched back to; the menu bar is enough otherwise.
 void setInDock(bool inDock) {
   if (!onCocoa())
@@ -124,7 +124,7 @@ QScreen *screenFor(const MonitorInfo &monitor) {
 // The agent socket: one JSON object per line each way, a line at most
 // kMaxMessageBytes. A command line sends {"version", "request"?}, the request
 // already resolved against its own working directory; without a request it
-// only asks whether OmaCap runs. The app answers {"exitCode", "error"?} once
+// only asks whether Turin runs. The app answers {"exitCode", "error"?} once
 // it knows what became of the request: the picker up, the editor open, a
 // quick capture written, or why not.
 
@@ -199,7 +199,7 @@ std::optional<QString> unknownKey(const QJsonObject &json, const QStringList &kn
   return unknown != keys.end() ? std::optional(*unknown) : std::nullopt;
 }
 
-/// Why OmaCap.app refuses `request`, however it arrives: what
+/// Why Turin.app refuses `request`, however it arrives: what
 /// resolveCaptureRequest() refuses a command line for (options that
 /// conflict, what macOS cannot do), in its words, and a pinned document
 /// with no image to edit. None for a request a command line can make.
@@ -232,12 +232,12 @@ std::optional<QString> refusal(const CaptureRequest &request) {
   return std::nullopt;
 }
 
-/// Resolves `arguments` (without the program) as OmaCap's command line,
+/// Resolves `arguments` (without the program) as Turin's command line,
 /// refused as one sent over the agent socket is. Any thread.
 std::expected<CaptureRequest, CaptureRequestError> requestFor(const QStringList &arguments) {
   QCommandLineParser parser;
   configureCaptureCommandLine(parser);
-  if (!parser.parse(QStringList{u"OmaCap"_s} + arguments))
+  if (!parser.parse(QStringList{u"Turin"_s} + arguments))
     return std::unexpected(CaptureRequestError{parser.errorText()});
   auto request = resolveCaptureRequest(parser);
   if (request)
@@ -251,7 +251,7 @@ std::expected<CaptureRequest, CaptureRequestError> requestFor(const QStringList 
 /// command line makes (refusal()).
 std::expected<CaptureRequest, QString> decodeRequest(const QJsonObject &json) {
   const auto unreadable = [](const QString &field) {
-    return std::unexpected(u"OmaCap could not read the request's %1"_s.arg(field));
+    return std::unexpected(u"Turin could not read the request's %1"_s.arg(field));
   };
   if (const auto unknown = unknownKey(
           json, {u"filePath"_s, u"clipboard"_s, u"editorWindow"_s, u"quickOutput"_s,
@@ -307,11 +307,11 @@ constexpr int kConnectMs = 1000;
 /// How long a command line waits for the app to act on its request: a
 /// capture, or decoding a large image, takes a moment.
 constexpr int kAnswerMs = 30000;
-/// How long a command line waits for an OmaCap that is starting to listen.
+/// How long a command line waits for a Turin that is starting to listen.
 constexpr int kStartMs = 15000;
 /// Longer than any request; a longer line is refused unread.
 constexpr qint64 kMaxMessageBytes = 64 * 1024;
-/// How long becoming the resident app waits out another OmaCap clearing
+/// How long becoming the resident app waits out another Turin clearing
 /// the same stale agent lock.
 constexpr int kLockMs = 500;
 /// How long an image waits for the session it replaces to go, short of
@@ -320,7 +320,7 @@ constexpr int kReplaceMs = 20000;
 /// How often closed editors are checked for workers still running.
 constexpr int kReapMs = 100;
 
-/// Hands `request` to the resident OmaCap listening at `socketPath`, or only
+/// Hands `request` to the resident Turin listening at `socketPath`, or only
 /// asks whether one listens when there is none. Its exit code; none when
 /// nothing listens there.
 std::optional<int> forward(const QString &socketPath,
@@ -329,14 +329,14 @@ std::optional<int> forward(const QString &socketPath,
   socket.connectToServer(socketPath);
   if (!socket.waitForConnected(kConnectMs))
     return std::nullopt;
-  QJsonObject message{{u"version"_s, QString::fromLatin1(OMACAP_VERSION)}};
+  QJsonObject message{{u"version"_s, QString::fromLatin1(TURIN_VERSION)}};
   if (request)
     message.insert(u"request"_s, encodeRequest(*request));
   socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
   while (!socket.canReadLine()) {
     // The app may have acted on it, so this does not retry.
     if (!socket.waitForReadyRead(kAnswerMs)) {
-      qCritical("OmaCap took the request but did not answer");
+      qCritical("Turin took the request but did not answer");
       return 1;
     }
   }
@@ -346,7 +346,7 @@ std::optional<int> forward(const QString &socketPath,
   return reply[u"exitCode"_s].toInt(1);
 }
 
-/// forward(), once an OmaCap that is starting up listens.
+/// forward(), once a Turin that is starting up listens.
 std::optional<int> forwardOnceListening(const QString &socketPath,
                                         const std::optional<CaptureRequest> &request) {
   const QDeadlineTimer deadline(kStartMs);
@@ -359,7 +359,7 @@ std::optional<int> forwardOnceListening(const QString &socketPath,
 }
 
 /// Starts this bundle as the resident app through LaunchServices, which
-/// makes OmaCap.app, not the terminal that ran this, responsible for its
+/// makes Turin.app, not the terminal that ran this, responsible for its
 /// Screen Recording permission. False when this binary is not in an app
 /// bundle or LaunchServices refused.
 bool launchResidentApp() {
@@ -398,9 +398,9 @@ bool launchResidentApp() {
 }
 
 /// Takes the lock only the resident app holds. NoError once held;
-/// LockFailedError while a live OmaCap holds it. QLockFile itself clears a
-/// lock whose OmaCap has exited, behind its .rmlock and only once it can take
-/// the holder's flock, so of OmaCaps starting together after a crash exactly
+/// LockFailedError while a live Turin holds it. QLockFile itself clears a
+/// lock whose Turin has exited, behind its .rmlock and only once it can take
+/// the holder's flock, so of Turins starting together after a crash exactly
 /// one takes it, and none unlinks a lock another has just taken.
 QLockFile::LockError takeAgentLock(QLockFile &lock) {
   // Never stale by age: the resident app runs for days. A holder that is no
@@ -855,7 +855,7 @@ AppHost::AppHost(QString socketPath) : socketPath_(std::move(socketPath)) {
   replaceDeadline_.setInterval(kReplaceMs);
   connect(&replaceDeadline_, &QTimer::timeout, this, [this] {
     if (pending_ && pending_->prepared && session_.editor)
-      dropPending(fail(u"The open editor did not close, so OmaCap did not replace it"_s));
+      dropPending(fail(u"The open editor did not close, so Turin did not replace it"_s));
   });
   reaper_.setInterval(kReapMs);
   connect(&reaper_, &QTimer::timeout, this, [this] { reapRetired(); });
@@ -863,7 +863,7 @@ AppHost::AppHost(QString socketPath) : socketPath_(std::move(socketPath)) {
 
 AppHost::~AppHost() {
   // Nothing may launch into a host that is going, or post to it.
-  setOmacapLauncher({});
+  setTurinLauncher({});
   for (const dispatch_source_t &source : signalSources_)
     dispatch_source_cancel(source);
   if (signalQueue_)
@@ -874,7 +874,7 @@ AppHost::~AppHost() {
   // Heard, so a worker waiting on it (a handoff) or writing for it (a quick
   // capture) lets it go, and a command line waiting on it hears why, before
   // the server and its sockets go.
-  dropPending(std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
+  dropPending(std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
   reaper_.stop();
   // While the application is still up: editors and pins drain their workers
   // as they go, and the overlay hands the keyboard back.
@@ -903,7 +903,7 @@ bool AppHost::start() {
   setInDock(false);
   installLauncher();
   quitOnSignals();
-  // Handoffs and pins an OmaCap that did not quit cleanly left behind. Both
+  // Handoffs and pins a Turin that did not quit cleanly left behind. Both
   // keep anything younger than a day, and pins anything still locked.
   static_cast<void>(QtConcurrent::run([] {
     pruneEditorHandoffs();
@@ -915,8 +915,8 @@ bool AppHost::start() {
   if (!hotkey_.set(hotkey)) {
     const QString shown = hotkey.toString(QKeySequence::NativeText);
     qWarning().noquote() << u"Could not register the capture shortcut %1"_s.arg(shown);
-    sendCaptureNotification(u"OmaCap could not take %1, which another app may hold. Choose "
-                            u"another shortcut from OmaCap's menu."_s.arg(shown));
+    sendCaptureNotification(u"Turin could not take %1, which another app may hold. Choose "
+                            u"another shortcut from Turin's menu."_s.arg(shown));
   }
   installMenuBar(
       MenuBarActions{
@@ -935,7 +935,7 @@ bool AppHost::start() {
 }
 
 bool AppHost::eventFilter(QObject *watched, QEvent *event) {
-  // Open With in Finder, an image dropped on the app, `open -a OmaCap a.png`.
+  // Open With in Finder, an image dropped on the app, `open -a Turin a.png`.
   if (event->type() == QEvent::FileOpen && watched == qApp) {
     const auto *open = static_cast<QFileOpenEvent *>(event);
     const QString path = open->file().isEmpty() ? open->url().toLocalFile() : open->file();
@@ -955,7 +955,7 @@ void AppHost::installLauncher() {
   // What shared code launches (a saved preview, a pin, the editor from a
   // pin, W between the editors) comes back here. The arguments resolve on
   // the launching thread, often a worker; the request runs on this one.
-  setOmacapLauncher([host = QPointer<AppHost>(this)](const QStringList &arguments) {
+  setTurinLauncher([host = QPointer<AppHost>(this)](const QStringList &arguments) {
     auto request = requestFor(arguments);
     if (!request) {
       qWarning().noquote() << request.error().message;
@@ -984,7 +984,7 @@ void AppHost::installLauncher() {
 }
 
 void AppHost::quitOnSignals() {
-  // Ctrl+C on `OmaCap --agent`, or a kill, quits as the menu does, so the
+  // Ctrl+C on `Turin --agent`, or a kill, quits as the menu does, so the
   // socket goes with the app. A serial queue, so the destructor can wait out
   // a handler in flight.
   signalQueue_ = dispatch_queue_create("dev.omacap.signals", DISPATCH_QUEUE_SERIAL);
@@ -1036,8 +1036,8 @@ void AppHost::serve(QLocalSocket *client) {
       if (!client)
         return;
       client->write(QJsonDocument(json).toJson(QJsonDocument::Compact) + '\n');
-      // Written now rather than by the event loop: a reply as OmaCap quits
-      // ("OmaCap is quitting") would otherwise go unsent with the socket,
+      // Written now rather than by the event loop: a reply as Turin quits
+      // ("Turin is quitting") would otherwise go unsent with the socket,
       // which closing aborts.
       client->flush();
       if (client->bytesToWrite() > 0)
@@ -1045,7 +1045,7 @@ void AppHost::serve(QLocalSocket *client) {
       client->disconnectFromServer();
     };
     if (end < 0)
-      return reply(replyJson(2, u"The request is longer than OmaCap reads"_s));
+      return reply(replyJson(2, u"The request is longer tha Turin reads"_s));
     answer(client->read(end + 1), reply);
   });
 }
@@ -1057,19 +1057,19 @@ void AppHost::answer(const QByteArray &line,
   const QJsonObject message = document.object();
   const QJsonValue version = message[u"version"_s];
   if (parsed.error != QJsonParseError::NoError || !document.isObject() || !version.isString())
-    return reply(replyJson(2, u"OmaCap could not read the request"_s));
+    return reply(replyJson(2, u"Turin could not read the request"_s));
   // After an update, the command line may be newer than the app still
   // running: their requests need not agree.
-  if (version.toString() != QLatin1StringView(OMACAP_VERSION))
+  if (version.toString() != QLatin1StringView(TURIN_VERSION))
     return reply(replyJson(
-        1, u"OmaCap %1 is running; quit it from the menu bar to use OmaCap %2"_s.arg(
-               QLatin1StringView(OMACAP_VERSION), version.toString())));
+        1, u"Turin %1 is running; quit it from the menu bar to use Turin %2"_s.arg(
+               QLatin1StringView(TURIN_VERSION), version.toString())));
   if (unknownKey(message, {u"version"_s, u"request"_s}))
-    return reply(replyJson(2, u"OmaCap could not read the request"_s));
+    return reply(replyJson(2, u"Turin could not read the request"_s));
   if (!message.contains(u"request"_s))
     return reply(replyJson(0));
   if (!message[u"request"_s].isObject())
-    return reply(replyJson(2, u"OmaCap could not read the request"_s));
+    return reply(replyJson(2, u"Turin could not read the request"_s));
   const auto request = decodeRequest(message[u"request"_s].toObject());
   if (!request)
     return reply(replyJson(2, request.error()));
@@ -1090,13 +1090,13 @@ void AppHost::routeArguments(const QStringList &arguments) {
 void AppHost::route(const CaptureRequest &request, Completion done,
                     std::shared_ptr<HandoffAnswer> handoff) {
   if (quitting_)
-    return complete(done, std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
+    return complete(done, std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
   if (request.pin)
     return complete(done, openPin(*request.pin));
   // W between the editors is under way: the editor handing off heard yes
   // and is closing, and its replacement shows once it has. Only a moment.
   if (pending_ && pending_->committed)
-    return complete(done, fail(u"OmaCap is switching editors; try again"_s));
+    return complete(done, fail(u"Turin is switching editors; try again"_s));
   if (!request.editingImage()) {
     if (session_.editor || pending_) {
       supersede();
@@ -1133,7 +1133,7 @@ void AppHost::prepare(const CaptureRequest &request, Completion done,
       qEnvironmentVariableIsEmpty("OMACAP_TEST_CAPTURE")) {
     showOnboardingWindow([] { prewarmScreenCapture(); });
     return complete(
-        done, std::unexpected(CaptureRequestError{u"OmaCap needs the Screen Recording "
+        done, std::unexpected(CaptureRequestError{u"Turin needs the Screen Recording "
                                                   u"permission: allow it in the window that "
                                                   u"opened"_s,
                                                   1}));
@@ -1211,7 +1211,7 @@ void AppHost::supersede() {
   // capture dismisses the first; an image that never opened is a failure.
   dropPending(pending_->request.editingImage()
                   ? Outcome(std::unexpected(CaptureRequestError{
-                        u"OmaCap was asked for something else before the image opened"_s, 1}))
+                        u"Turin was asked for something else before the image opened"_s, 1}))
                   : Outcome());
 }
 
@@ -1252,8 +1252,8 @@ AppHost::Building AppHost::buildEditor(const CaptureRequest &request, Prepared p
     editor->setWindowedPresentation(true);
     editor->setWindowedBackdropOpaque(loadEditorWindowBackdropOpaque(defaultConfigPath()));
     editor->setWindowTitle(filePath.isEmpty()
-                               ? u"OmaCap"_s
-                               : u"OmaCap %1"_s.arg(QFileInfo(filePath).fileName()));
+                               ? u"Turin"_s
+                               : u"Turin %1"_s.arg(QFileInfo(filePath).fileName()));
     // Hug what is being annotated: a handed-off capture keeps its whole
     // monitor underneath its selection.
     const QSizeF selection = editor->currentSelection().size();
@@ -1360,7 +1360,7 @@ void AppHost::reapRetired() {
 
 void AppHost::endSession() {
   // Goes at the end, after the next session is up: the overlay gives the
-  // keyboard back to the app it took it from only when nothing of OmaCap's
+  // keyboard back to the app it took it from only when nothing of Turin's
   // took it over, and an overlay replacing it gives it back instead.
   if (session_.editor)
     session_.editor->setOverlaySurface(nullptr);
@@ -1397,7 +1397,7 @@ bool AppHost::changeHotkey(const QKeySequence &hotkey) {
 
 void AppHost::quit() {
   quitting_ = true;
-  dropPending(std::unexpected(CaptureRequestError{u"OmaCap is quitting"_s, 1}));
+  dropPending(std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
   // The host's destructor closes what is open once the event loop is done.
   QCoreApplication::quit();
 }
@@ -1414,7 +1414,7 @@ QImage selfCheckSource() {
   painter.fillRect(QRect(40, 40, 560, 36), QColor(0x2b, 0x2d, 0x31));
   painter.setPen(QColor(0x22, 0x22, 0x22));
   painter.setFont(annotationTextFont(5, TextFont::InterDisplay));
-  painter.drawText(QRect(64, 100, 512, 40), Qt::AlignLeft, QStringLiteral("OmaCap self-check"));
+  painter.drawText(QRect(64, 100, 512, 40), Qt::AlignLeft, QStringLiteral("Turin self-check"));
   return source;
 }
 } // namespace
@@ -1427,7 +1427,7 @@ int runApp(const AppLaunch &launch) {
       qCritical().noquote() << *refused;
       return 2;
     }
-  const QString runtime = omacapRuntimeDir();
+  const QString runtime = turinRuntimeDir();
   if (runtime.isEmpty()) {
     // The socket and the lock would be in a different place for every
     // working directory.
@@ -1435,38 +1435,38 @@ int runApp(const AppLaunch &launch) {
         !override.isEmpty() && !QDir::isAbsolutePath(override))
       qCritical("OMACAP_RUNTIME_DIR must be an absolute path, not %s", qUtf8Printable(override));
     else
-      qCritical("Could not create OmaCap's private runtime directory");
+      qCritical("Could not create Turin's private runtime directory");
     return 1;
   }
   const QString socketPath = QDir(runtime).filePath(u"agent.sock"_s);
   if (const auto answered = forward(socketPath, launch.request)) {
     if (!launch.request)
-      qInfo("OmaCap is already running");
+      qInfo("Turin is already running");
     return *answered;
   }
   if (!launch.resident) {
     // Never the resident app itself: from a terminal, macOS would hold the
     // terminal responsible for Screen Recording.
     if (!launchResidentApp()) {
-      qCritical("Could not start OmaCap.app through LaunchServices; open OmaCap.app, or run "
-                "OmaCap --agent");
+      qCritical("Could not start Turin.app through LaunchServices; open Turin.app, or run "
+                "Turin --agent");
       return 1;
     }
     if (const auto answered = forwardOnceListening(socketPath, launch.request))
       return *answered;
-    qCritical("OmaCap.app started but did not answer");
+    qCritical("Turin.app started but did not answer");
     return 1;
   }
 
   QLockFile lock(QDir(runtime).filePath(u"agent.lock"_s));
   if (const QLockFile::LockError locked = takeAgentLock(lock); locked != QLockFile::NoError) {
     if (locked == QLockFile::LockFailedError) {
-      // Another OmaCap is becoming the resident app: it takes the request
+      // Another Turin is becoming the resident app: it takes the request
       // once it listens.
       if (const auto answered = forwardOnceListening(socketPath, launch.request))
         return *answered;
     }
-    qCritical("Could not become the resident OmaCap: %s is held or unusable",
+    qCritical("Could not become the resident Turin: %s is held or unusable",
               qUtf8Printable(lock.fileName()));
     return 1;
   }

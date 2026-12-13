@@ -1,8 +1,8 @@
 /** @fileoverview toast.hpp, and capture.hpp's notifications through it. A
- *  toast is a small card OmaCap draws itself in the chrome's colours, near
+ *  toast is a small card Turin draws itself in the chrome's colours, near
  *  the top right of the screen the pointer is on: one at a time, a newer
  *  message taking the place of the one showing. Its panel floats over every
- *  app and Space and never activates OmaCap, so it takes no focus from the
+ *  app and Space and never activates Turin, so it takes no focus from the
  *  app in front.
  *
  *  Output workers send notifications too, some after main() has returned.
@@ -43,7 +43,7 @@
 // AppKit tells the window server a panel must not activate its app only when
 // NSWindowStyleMaskNonactivatingPanel is there at creation. Qt creates the
 // panel without it, and adding it later leaves the panel activating.
-@interface NSWindow (OmaCapToastActivation)
+@interface NSWindow (TurinToastActivation)
 - (void)_setPreventsActivation:(BOOL)prevents;
 @end
 
@@ -170,13 +170,13 @@ protected:
     const QString image = std::exchange(imagePath_, {});
     timer_.stop();
     hide();
-    if (!image.isEmpty() && !launchOmacap({QStringLiteral("--file"), image}))
+    if (!image.isEmpty() && !launchTurin({QStringLiteral("--file"), image}))
       qWarning().noquote() << QStringLiteral("Could not open %1 in the editor").arg(image);
   }
 
 private:
   /// Floats the panel over every app, Space and full-screen app, without
-  /// ever activating OmaCap.
+  /// ever activating Turin.
   void floatPanel() {
     if (!onCocoa() || !internalWinId())
       return;
@@ -206,7 +206,7 @@ private:
       window.hasShadow = NO;
       window.colorSpace = NSColorSpace.sRGBColorSpace;
     } @catch (NSException *exception) {
-      qWarning("omacap: could not float the toast: %s", exception.reason.UTF8String);
+      qWarning("turin: could not float the toast: %s", exception.reason.UTF8String);
     }
   }
 

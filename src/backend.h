@@ -65,7 +65,7 @@ class Backend : public QObject {
     // recording itself is kept either way.
     bool dirty() const { return state.json() != savedEdit; }
     // Whether an earlier session left an unfinished edit or recording behind. Static, so
-    // `omacap --record` can ask before a video process runs (once the app's name is set).
+    // `turin --record` can ask before a video process runs (once the app's name is set).
     static bool recoverable();
     QString lastExport() const { return m_lastExport; }
     // The recording this session edits. Discarding the session keeps it.

@@ -1,4 +1,4 @@
-# Releasing OmaCap
+# Releasing Turin
 
 GitHub hosts the downloadable Arch packages. AUR distribution is deferred. The release workflow prepares a draft; it never publishes automatically. No extra Actions secrets are needed.
 
@@ -15,14 +15,14 @@ The first draft can also be staged from the successful PR's `release-assets-omar
 
 ## Release contents
 
-- `omacap-<version>-1-x86_64.pkg.tar.zst`, the installable application.
-- `omacap-<version>.tar.gz`, the exact committed source used to build it.
+- `turin-<version>-1-x86_64.pkg.tar.zst`, the installable application.
+- `turin-<version>.tar.gz`, the exact committed source used to build it.
 - `PKGBUILD`, a standalone recipe with a checksum for that source archive. Place it alongside the source archive and run `makepkg -si` to rebuild.
 - `BUILD-INFO.txt`, the source commit, build channel, workflow run and installed package versions.
 - `SHA256SUMS`, checksums for every file above.
 - `VERIFICATION.txt`, what `verify-release.sh` ran on a real desktop before publication, and the machine it ran on.
 
-Download the package and `SHA256SUMS`, verify with `sha256sum --check --ignore-missing SHA256SUMS`, then install with `sudo pacman -U ./omacap-<version>-1-x86_64.pkg.tar.zst`. Checksums detect corruption; they are not publisher signatures. The package uses Omarchy's normal local-package policy. Do not disable signature verification to install it.
+Download the package and `SHA256SUMS`, verify with `sha256sum --check --ignore-missing SHA256SUMS`, then install with `sudo pacman -U ./turin-<version>-1-x86_64.pkg.tar.zst`. Checksums detect corruption; they are not publisher signatures. The package uses Omarchy's normal local-package policy. Do not disable signature verification to install it.
 
 ## Validation and maintenance
 
@@ -32,6 +32,6 @@ Omarchy stable uses a delayed Arch mirror. Release binaries must come from the s
 
 If a draft preparation fails, fix the failure and rerun it. If asset upload fails after draft creation, delete only that unpublished draft before rerunning. Published releases are never overwritten by the workflow. Optional GitHub immutable releases can enforce this after publication.
 
-GitHub downloads have no package update feed. Users install each new release with `pacman -U` and can subscribe to GitHub release notifications. AUR can be added later without changing the installed package name, `omacap`.
+GitHub downloads have no package update feed. Users install each new release with `pacman -U` and can subscribe to GitHub release notifications. AUR can be added later without changing the installed package name, `turin`.
 
 Build locally with `./scripts/package.sh`; use `-si` to also install dependencies and the package. Commit tracked changes first. This script packages `HEAD`, not uncommitted edits. `./scripts/build.sh` remains available for working on uncommitted code.

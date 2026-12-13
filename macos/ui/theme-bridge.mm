@@ -1,10 +1,10 @@
 /** @fileoverview theme-bridge.hpp. macOS has no Omarchy theme to read, so
- *  the bridge writes one: a colors.toml in OmaCap's own theme directory,
+ *  the bridge writes one: a colors.toml in Turin's own theme directory,
  *  made from the system's appearance and accent colour. chrome-theme.cpp
  *  reads and watches it as it does an Omarchy theme, so a rewrite here
  *  repaints every open window. A theme directory that is not this user's
  *  own private one gets nothing written into it, and the chrome keeps its
- *  built-in colours; one that stops being so while OmaCap runs ends the
+ *  built-in colours; one that stops being so while Turin runs ends the
  *  bridge and puts the chrome back on them. The directory is found and
  *  written through descriptors, never by its path a second time, so a name
  *  replaced between the check and the write changes nothing. Off Cocoa (the
@@ -109,7 +109,7 @@ QByteArray themeToml(const Appearance &appearance) {
     const char *quote = quoted ? "'" : "";
     toml.append(key).append(" = ").append(quote).append(value).append(quote).append('\n');
   };
-  toml += "# OmaCap writes this from the macOS appearance and accent colour, and\n"
+  toml += "# Turin writes this from the macOS appearance and accent colour, and\n"
           "# rewrites it when they change.\n";
   line("background", tones.background);
   line("foreground", tones.foreground);
@@ -172,7 +172,7 @@ Appearance systemAppearance() {
                                  static_cast<float>(accent.blueComponent))};
 }
 
-/// The names of OmaCap's own directory under the state root, and of the theme
+/// The names of Turin's own directory under the state root, and of the theme
 /// directory in it.
 constexpr char kStateName[] = "omacap";
 constexpr char kThemeName[] = "theme";
@@ -213,7 +213,7 @@ QString themeDirectoryPath() {
 Descriptor openPrivateChild(const Descriptor &parent, const char *name) {
   constexpr int kFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
   Descriptor child(::openat(parent.get(), name, kFlags));
-  // Made by another OmaCap in between is as good as made here.
+  // Made by another Turin in between is as good as made here.
   if (!child && errno == ENOENT &&
       (::mkdirat(parent.get(), name, S_IRWXU) == 0 || errno == EEXIST))
     child = Descriptor(::openat(parent.get(), name, kFlags));
@@ -224,8 +224,8 @@ Descriptor openPrivateChild(const Descriptor &parent, const char *name) {
   return child;
 }
 
-/// OmaCap's theme directory, made if it is not there and held open; closed,
-/// with the reason logged, when there is none to trust. Private from OmaCap's
+/// Turin's theme directory, made if it is not there and held open; closed,
+/// with the reason logged, when there is none to trust. Private from Turin's
 /// own directory down, as the runtime directory is, each step taken from the
 /// descriptor before it: a link at `omacap` or `theme`, or another user's
 /// directory there, is refused, and one put there after this returns is not
@@ -233,18 +233,18 @@ Descriptor openPrivateChild(const Descriptor &parent, const char *name) {
 Descriptor openValidatedThemeDir() {
   const QString root = platformStateRoot();
   if (root.isEmpty()) {
-    qWarning("No state directory for OmaCap's theme");
+    qWarning("No state directory for Turin's theme");
     return Descriptor();
   }
   // The state root is the user's own Application Support (or the checks'
-  // stand-in), trusted as every other file OmaCap keeps there trusts it.
+  // stand-in), trusted as every other file Turin keeps there trusts it.
   QDir().mkpath(root);
   const Descriptor base(
       ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   Descriptor state = base ? openPrivateChild(base, kStateName) : Descriptor();
   Descriptor theme = state ? openPrivateChild(state, kThemeName) : Descriptor();
   if (!theme)
-    qWarning("OmaCap's theme directory %s is not a private directory of this user's own",
+    qWarning("Turin's theme directory %s is not a private directory of this user's own",
              qUtf8Printable(themeDirectoryPath()));
   return theme;
 }
@@ -257,7 +257,7 @@ Descriptor openValidatedThemeDir() {
 bool writeThemeFile(const Descriptor &folder, const QByteArray &bytes) {
   if (!folder)
     return false;
-  // A name no other write has: two OmaCaps sharing a state directory would
+  // A name no other write has: two Turins sharing a state directory would
   // otherwise unlink, or rename into place, each other's unfinished file.
   // Made new and 0600, or not at all.
   char temporary[] = ".colors.toml.XXXXXX";
@@ -282,13 +282,13 @@ bool writeThemeFile(const Descriptor &folder, const QByteArray &bytes) {
 } // namespace
 
 /// Hears the system say its appearance or accent colour changed. GUI thread.
-@interface OmaCapThemeObserver : NSObject
+@interface TurinThemeObserver : NSObject
 - (instancetype)initWithChange:(std::function<void()>)change;
 /// Stops hearing, for good.
 - (void)stop;
 @end
 
-@implementation OmaCapThemeObserver {
+@implementation TurinThemeObserver {
   std::function<void()> _change;
 }
 
@@ -364,7 +364,7 @@ public:
     write(folder, systemAppearance());
     if (!onCocoa() || !NSApp)
       return;
-    observer_ = [[OmaCapThemeObserver alloc] initWithChange:[this] { settle_.start(); }];
+    observer_ = [[TurinThemeObserver alloc] initWithChange:[this] { settle_.start(); }];
     // Before the event loop is gone: nothing would run the timer after it.
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { stop(); });
   }
@@ -397,10 +397,10 @@ private:
     written_ = writeThemeFile(folder, themeToml(appearance));
     shown_ = appearance;
     if (!written_)
-      qWarning("Could not write OmaCap's theme");
+      qWarning("Could not write Turin's theme");
   }
 
-  /// The theme directory is no longer OmaCap's own: what is at its path now
+  /// The theme directory is no longer Turin's own: what is at its path now
   /// is someone else's to fill. For good, then, nothing is written or heard,
   /// the chrome stops reading and watching the path, and it goes back to its
   /// built-in colours.
@@ -413,7 +413,7 @@ private:
   QTimer settle_;
   Appearance shown_;
   bool written_ = false;
-  OmaCapThemeObserver *observer_ = nil;
+  TurinThemeObserver *observer_ = nil;
 };
 
 } // namespace

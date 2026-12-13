@@ -3269,7 +3269,7 @@ bool runScreenshotFilenameChecks(QString &error) {
       {"{app}_{date}", "", "2026-08-23.png"},
       {"shot {date}.png", "", "shot 2026-08-23.png"},
       {"../{date}", "", "2026-08-23.png"},
-      {"", "", "omacap-2026-08-23_14-05-09.png"},
+      {"", "", "turin-2026-08-23_14-05-09.png"},
   };
   for (const auto &[pattern, app, expected] : patternCases) {
     const QString actual = formatScreenshotFilename(
@@ -3317,7 +3317,7 @@ bool runScreenshotFilenameChecks(QString &error) {
     const OutputConfig defaults = loadOutputConfig(
         QDir(directory.path()).filePath(QStringLiteral("missing.conf")));
     if (!defaults.autosave || !defaults.directory.isEmpty() ||
-        defaults.filename != QStringLiteral("omacap-{date}_{time}-{app}")) {
+        defaults.filename != QStringLiteral("turin-{date}_{time}-{app}")) {
       error = QStringLiteral("loadOutputConfig changed defaults for a missing file");
       return false;
     }
@@ -3348,7 +3348,7 @@ bool runScreenshotFilenameChecks(QString &error) {
       source, moveError, appFilenameSlug(QStringLiteral("firefox")));
   const QString name = QFileInfo(saved).fileName();
   static const QRegularExpression pattern(QStringLiteral(
-      "^omacap-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-firefox\\.png$"));
+      "^turin-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-firefox\\.png$"));
   if (saved.isEmpty() || !moveError.isEmpty() || !pattern.match(name).hasMatch()) {
     error = QStringLiteral("Saved filename did not match <date>-<app>: %1 %2")
                 .arg(name, moveError);
@@ -3690,8 +3690,8 @@ bool runEditorWindowConfigCheck(QString &error) {
       !floatRule.contains(QStringLiteral("center = true")) ||
       tiledRule.contains(QStringLiteral("float = true")) ||
       !tiledRule.contains(QStringLiteral("enabled = false")) ||
-      !floatRule.contains(QStringLiteral("omacap-editor-float")) ||
-      !tiledRule.contains(QStringLiteral("omacap-editor-float"))) {
+      !floatRule.contains(QStringLiteral("turin-editor-float")) ||
+      !tiledRule.contains(QStringLiteral("turin-editor-float"))) {
     error = QStringLiteral("Editor float rule script is wrong");
     return false;
   }
@@ -6618,10 +6618,10 @@ bool runNotificationArgvCheck(QString &error) {
     error = QStringLiteral("image-less notification carried --exec/--image");
     return false;
   }
-  // The summary is "OmaCap", by which a recording takes OmaCap's toasts down;
+  // The summary is "Turin", by which a recording takes Turin's toasts down;
   // the message is the body, which Omarchy's shell reads as markup.
   if (plain.last() != QStringLiteral("Screenshot copied") ||
-      plain.at(plain.size() - 2) != QStringLiteral("OmaCap") ||
+      plain.at(plain.size() - 2) != QStringLiteral("Turin") ||
       captureNotificationArguments(QStringLiteral("a <b> & c")).last() !=
           QStringLiteral("a &lt;b&gt; &amp; c") ||
       plain.indexOf(QStringLiteral("-t")) < 0 ||
@@ -6673,7 +6673,7 @@ bool runNotificationArgvCheck(QString &error) {
     error = QStringLiteral("--image does not carry the saved path");
     return false;
   }
-  if (saved.at(image - 2) != QStringLiteral("OmaCap") ||
+  if (saved.at(image - 2) != QStringLiteral("Turin") ||
       saved.at(image - 1) != QStringLiteral("Screenshot saved\nClick to edit")) {
     error = QStringLiteral("saved notification's summary or body is wrong: %1")
                 .arg(saved.join(QStringLiteral(" | ")));
@@ -6681,7 +6681,7 @@ bool runNotificationArgvCheck(QString &error) {
   }
 
   // Sending runs omarchy-notification-send, here a stand-in that records
-  // what it was asked and answers -p with an id, fails, or hangs. While OmaCap
+  // what it was asked and answers -p with an id, fails, or hangs. While Turin
   // records, the notification would be in the recording: the message goes to
   // the log instead. Otherwise it is listed for the recorder to take down, a
   // `?` and then its id, after any already listed.
@@ -12702,7 +12702,7 @@ int main(int argc, char **argv) {
   qputenv("QT_QPA_PLATFORMTHEME", "generic");
   QApplication application(argc, argv);
   QCommandLineParser parser;
-  parser.setApplicationDescription(QStringLiteral("OmaCap screenshot smoke checks"));
+  parser.setApplicationDescription(QStringLiteral("Turin screenshot smoke checks"));
   parser.addHelpOption();
   const QCommandLineOption outputDirectoryOption(
       QStringLiteral("output-dir"),

@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's notifications on macOS: a toast the app shows
+/** @fileoverview Turin's notifications on macOS: a toast the app shows
  *  itself. toast.mm also defines capture.hpp's sendCaptureNotification(). */
 #pragma once
 

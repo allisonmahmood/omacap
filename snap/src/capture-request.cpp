@@ -1,4 +1,4 @@
-/** @fileoverview Resolves OmaCap's command line (capture-request.hpp). */
+/** @fileoverview Resolves Turin's command line (capture-request.hpp). */
 #include "capture-request.hpp"
 
 #include "cli-path.hpp"
@@ -77,7 +77,7 @@ resolveCaptureRequest(const QCommandLineParser &parser) {
   // Pins and previews hide themselves during a recording; nothing else of
   // the screenshot side may appear in one.
   if (recordingInProgress())
-    return refuse(QStringLiteral("OmaCap is recording; stop the recording first"), 1);
+    return refuse(QStringLiteral("Turin is recording; stop the recording first"), 1);
   if (!positional.isEmpty()) {
     const QString localTarget = resolveLocalImagePath(positional.first());
     if (request.filePath.isEmpty() && !localTarget.isEmpty()) {

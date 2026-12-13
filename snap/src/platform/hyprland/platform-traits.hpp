@@ -16,7 +16,7 @@ inline constexpr Qt::KeyboardModifier kPlatformWindowModifier = Qt::MetaModifier
 inline constexpr Qt::Key kPlatformWindowKey = Qt::Key_Meta;
 /// Key names as this platform writes them in hints and tooltips.
 inline QString platformKeyText(const QString &text) { return text; }
-/// Where OmaCap keeps state between runs (`omacap/` under it).
+/// Where Turin keeps state between runs (`omacap/` under it).
 [[nodiscard]] QString platformStateRoot();
 /// Where the user's config lives (`omacap/omacap.conf` under it).
 [[nodiscard]] QString platformConfigRoot();

@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's chrome in the system's light or dark appearance,
+/** @fileoverview Turin's chrome in the system's light or dark appearance,
  *  where Linux follows the Omarchy theme. */
 #pragma once
 
@@ -7,10 +7,10 @@
 /// Themes the chrome after the system appearance, now and as it changes.
 /// Owns the process's one initializeChromeTheme() call, so the app calls
 /// this instead. GUI thread, once, after the QApplication exists; it stops
-/// with the QApplication. Where OmaCap's theme directory is not this user's
+/// with the QApplication. Where Turin's theme directory is not this user's
 /// own private one (a link, another user's) it writes and follows nothing,
 /// and the chrome keeps its built-in colours; where it stops being so while
-/// OmaCap runs, the bridge ends and the chrome returns to them.
+/// Turin runs, the bridge ends and the chrome returns to them.
 void startMacThemeBridge();
 
 /// `color`, opaque and moved away from `surface` until the two stand `least`

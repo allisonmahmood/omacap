@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap.app's entry point: Qt set up as the screenshot side
+/** @fileoverview Turin.app's entry point: Qt set up as the screenshot side
  *  expects, then the command line (app-host.hpp). */
 #include "app-host.hpp"
 
@@ -20,8 +20,8 @@
 using namespace Qt::StringLiterals;
 
 int main(int argc, char **argv) {
-  QCoreApplication::setApplicationName(u"OmaCap"_s);
-  QCoreApplication::setApplicationVersion(QString::fromLatin1(OMACAP_VERSION));
+  QCoreApplication::setApplicationName(u"Turin"_s);
+  QCoreApplication::setApplicationVersion(QString::fromLatin1(TURIN_VERSION));
   QApplication application(argc, argv);
   // Chrome text uses the pinned fonts, never the system's.
   QApplication::setFont(chromeDefaultFont());
@@ -50,10 +50,10 @@ int main(int argc, char **argv) {
 
   AppLaunch launch;
   // LaunchServices (Finder, `open`, a command line handing over) starts
-  // apps from launchd; a terminal or a script starts OmaCap as its child.
+  // apps from launchd; a terminal or a script starts Turin as its child.
   launch.resident = ::getppid() == 1 || parser.isSet(agent);
-  // Nothing asked of it but the app itself. From a terminal, a bare OmaCap
-  // captures, as omacap does on Linux.
+  // Nothing asked of it but the app itself. From a terminal, a bare Turin
+  // captures, as turin does on Linux.
   const bool bare = parser.positionalArguments().isEmpty() &&
                     std::ranges::all_of(parser.optionNames(),
                                         [](const QString &name) { return name == u"agent"_s; });

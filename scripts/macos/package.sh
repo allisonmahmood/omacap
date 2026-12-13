@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds, tests and packages OmaCap.app into dist/: a standalone arm64 bundle with Qt deployed,
+# Builds, tests and packages Turin.app into dist/: a standalone arm64 bundle with Qt deployed,
 # signed inside-out, proven by verify-bundle.sh, then a drag-to-Applications disk image, made and
-# checked in scratch space and moved to dist/OmaCap-VERSION-arm64.dmg only once it passes.
+# checked in scratch space and moved to dist/Turin-VERSION-arm64.dmg only once it passes.
 # Usage: scripts/macos/package.sh [--no-build] [--no-test]
 #   --no-build  package the app already in $BUILD_DIR (default build-macos/)
-#   --no-test   build without running omacap-mac-tests
+#   --no-test   build without running turin-mac-tests
 # Signing: $OMACAP_CODESIGN_IDENTITY, else "OmaCap Local Signing" if a keychain has it, else ad
 # hoc. $OMACAP_SIGN_KEYCHAIN names a keychain outside the search list to find the identity in.
 set -euo pipefail
@@ -54,7 +54,7 @@ if ((build_step)); then
   if ((tests)); then "$here/build.sh"; else "$here/build.sh" --no-test; fi
 fi
 
-built=$build/macos/OmaCap.app
+built=$build/macos/Turin.app
 built_version=$(plutil -extract CFBundleShortVersionString raw -o - "$built/Contents/Info.plist")
 if [[ $built_version != "$version" ]]; then
   echo "$built is $built_version, VERSION is $version: rebuild without --no-build." >&2
@@ -63,8 +63,8 @@ fi
 # Deploy from the Qt the app was built against.
 qt=$(cd -- "$(sed -n 's/^Qt6_DIR:PATH=//p' "$build/CMakeCache.txt")/../../.." && pwd)
 
-app=$dist/OmaCap.app
-dmg=$dist/OmaCap-$version-arm64.dmg
+app=$dist/Turin.app
+dmg=$dist/Turin-$version-arm64.dmg
 mkdir -p "$dist"
 rm -rf -- "$app" "$dmg" "$dmg.sha256"
 ditto "$built" "$app"
@@ -77,7 +77,7 @@ mkdir -p "$app/Contents/PlugIns/platforms"
 cp "$qt/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
 "$qt/bin/macdeployqt" "$app" -no-codesign \
   -executable="$app/Contents/PlugIns/platforms/libqoffscreen.dylib"
-# QtNetwork brings TLS and network-information plugins, but OmaCap opens no connections. No SQL.
+# QtNetwork brings TLS and network-information plugins, but Turin opens no connections. No SQL.
 rm -rf -- "$app/Contents/PlugIns/"{tls,networkinformation,sqldrivers}
 echo "    plugins: $(cd "$app/Contents/PlugIns" && find . -name '*.dylib' | sed 's|^\./||' | sort | tr '\n' ' ')"
 # Qt opens the Cocoa plugin by name at launch: without it the app opens no window anywhere.
@@ -106,7 +106,7 @@ if [[ -z $identity ]]; then
   identity=-
   cat >&2 << 'EOF'
 
-WARNING: no "OmaCap Local Signing" identity found, so OmaCap.app is signed ad hoc.
+WARNING: no "OmaCap Local Signing" identity found, so Turin.app is signed ad hoc.
 macOS ties Screen Recording permission to the signature: an ad-hoc app loses it on every
 rebuild. Set OMACAP_CODESIGN_IDENTITY (and OMACAP_SIGN_KEYCHAIN for a keychain outside the
 search list) to keep it. See docs/verifying.md.
@@ -135,13 +135,13 @@ echo '==> Making the disk image'
 work=$(mktemp -d)
 image=$(basename "$dmg")
 mkdir "$work/root" "$work/mount"
-ditto "$app" "$work/root/OmaCap.app"
+ditto "$app" "$work/root/Turin.app"
 ln -s /Applications "$work/root/Applications"
-hdiutil create -quiet -volname OmaCap -srcfolder "$work/root" -format UDZO "$work/$image"
+hdiutil create -quiet -volname Turin -srcfolder "$work/root" -format UDZO "$work/$image"
 # What ships is the image: its copy must keep the signature and the Applications link.
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/$image"
 attached=1
-codesign --verify --deep --strict "$work/mount/OmaCap.app"
+codesign --verify --deep --strict "$work/mount/Turin.app"
 if [[ ! -L $work/mount/Applications ]]; then
   echo "$image has no Applications link." >&2
   exit 1

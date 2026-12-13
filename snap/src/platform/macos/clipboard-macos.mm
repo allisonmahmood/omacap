@@ -21,7 +21,7 @@
 #include <limits>
 
 namespace {
-/// The pasteboard OmaCap copies to and pastes from; nil with `error` set
+/// The pasteboard Turin copies to and pastes from; nil with `error` set
 /// when $OMACAP_PASTEBOARD names the general one, which only its absence
 /// may mean.
 NSPasteboard *pasteboard(QString &error) {
@@ -49,7 +49,7 @@ bool writeToPasteboard(NSData *data, NSPasteboardType type, QString &error) {
 }
 
 /// Decoded bytes a picture may take when Qt keeps no limit of its own:
-/// OmaCap.app turns Qt's off for the tall images it opens from files, which
+/// Turin.app turns Qt's off for the tall images it opens from files, which
 /// must not let a pasted header ask for gigabytes. Qt's own default.
 constexpr qint64 kFallbackDecodeBudget = qint64(256) << 20;
 
@@ -136,7 +136,7 @@ QImage decodeWithQt(const QByteArray &bytes) {
   return reader.read();
 }
 
-/// Qt first, so a PNG keeps the logical size OmaCap wrote into it.
+/// Qt first, so a PNG keeps the logical size Turin wrote into it.
 QImage decode(NSData *data) {
   if (data.length == 0)
     return {};

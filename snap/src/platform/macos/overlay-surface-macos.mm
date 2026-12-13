@@ -1,17 +1,17 @@
 /** @fileoverview macOS's OverlaySurface: the widget's own Qt window,
  *  restyled as a borderless sRGB window above the menu bar, the notch and
  *  fullscreen Spaces. Also overlay-dismissal.hpp's dismissActiveOverlay():
- *  the overlay runs in OmaCap.app's own process, so a pin reaches it
+ *  the overlay runs in Turin.app's own process, so a pin reaches it
  *  directly instead of over a socket.
  *
  *  Since macOS 14, activating an app is a request the system may turn down,
- *  as it can for a menu bar app like OmaCap, and a window of an app that is
+ *  as it can for a menu bar app like Turin, and a window of an app that is
  *  not active never becomes key: Escape and every other key went to the app
  *  underneath. So the overlay is a panel that does not activate its app, as
- *  the pins are, and takes the keyboard whether or not OmaCap activates, as
+ *  the pins are, and takes the keyboard whether or not Turin activates, as
  *  does each chooser it hands the keyboard to. Qt 6.12 delivers pointer
  *  motion, enter, leave and cursor updates only to the active app, so both
- *  hover as the pins do meanwhile (inactive-hover.hpp). OmaCap still asks to
+ *  hover as the pins do meanwhile (inactive-hover.hpp). Turin still asks to
  *  activate when the overlay shows, is clicked or opens a chooser. */
 #include "overlay-surface.hpp"
 
@@ -40,7 +40,7 @@
 // NSWindowStyleMaskNonactivatingPanel is there at creation. Qt creates the
 // panel without it, and adding it later leaves the panel activating
 // (pin-host-macos.mm does the same).
-@interface NSWindow (OmaCapOverlayActivation)
+@interface NSWindow (TurinOverlayActivation)
 - (void)_setPreventsActivation:(BOOL)prevents;
 @end
 
@@ -87,7 +87,7 @@ QList<QPointer<QWidget>> &liveOverlays() {
 /// Watches the widget and its window. Restyles the window after Qt shows it:
 /// Qt's Cocoa plugin sets the level and collection behavior from the
 /// widget's flags as it orders the window in, over ours. And asks again to
-/// activate OmaCap when the user clicks the overlay while it is inactive,
+/// activate Turin when the user clicks the overlay while it is inactive,
 /// which a click on a non-activating panel does not do by itself.
 class Watcher final : public QObject {
 public:
@@ -99,7 +99,7 @@ public:
       QTimer::singleShot(0, this, refresh_);
     // The window's, whichever widget the click is for. Not keys: Escape
     // closes the overlay, and an activation landing after it would leave
-    // OmaCap in front with nothing to type into.
+    // Turin in front with nothing to type into.
     else if (event->type() == QEvent::MouseButtonPress && onCocoa() && !NSApp.active)
       [NSApp activate];
     return QObject::eventFilter(watched, event);
@@ -109,10 +109,10 @@ private:
   std::function<void()> refresh_;
 };
 
-/// Gives a dialog of OmaCap's the keyboard, as present() gives the overlay
+/// Gives a dialog of Turin's the keyboard, as present() gives the overlay
 /// it: Qt makes a dialog with no parent an NSPanel (openChooser() keeps it
 /// from being a sheet), which, made non-activating, is key whether or not
-/// macOS lets OmaCap activate. Once Qt has ordered it in.
+/// macOS lets Turin activate. Once Qt has ordered it in.
 void presentChooser(QWidget &dialog) {
   NSView *view = nativeView(&dialog);
   NSWindow *window = view.window;
@@ -123,18 +123,18 @@ void presentChooser(QWidget &dialog) {
   if ([window respondsToSelector:@selector(_setPreventsActivation:)])
     [window _setPreventsActivation:YES];
   hoverWhileInactive(dialog);
-  // In front even while OmaCap is inactive, which orderFront: is not.
+  // In front even while Turin is inactive, which orderFront: is not.
   [window orderFrontRegardless];
   [window makeFirstResponder:view];
   [window makeKeyWindow];
 }
 
 /// While an overlay has handed the keyboard to a chooser (Keyboard::None),
-/// presents each dialog of OmaCap's as it shows: Save As and the backdrop's
-/// colour and image. Asks again to activate OmaCap when the user clicks one,
+/// presents each dialog of Turin's as it shows: Save As and the backdrop's
+/// colour and image. Asks again to activate Turin when the user clicks one,
 /// as Watcher does for the overlay: a native alert a chooser opens in turn,
 /// such as Save As asking before it replaces a file, takes the keyboard only
-/// once OmaCap is active. Qt shows that question natively whatever the file
+/// once Turin is active. Qt shows that question natively whatever the file
 /// dialog's DontUseNativeDialog, so it never reaches this filter. Filters the
 /// application.
 class ChooserWatch final : public QObject {
@@ -226,7 +226,7 @@ struct OverlaySurface::State {
       return;
     switch (keyboard) {
     case Keyboard::Exclusive:
-      // Key whether or not macOS lets OmaCap activate (the file comment), as
+      // Key whether or not macOS lets Turin activate (the file comment), as
       // pinhost::focus() does. Qt makes its view the first responder only in
       // activateWindow(); without that, a key reaches the window itself,
       // which drops it.
@@ -238,8 +238,8 @@ struct OverlaySurface::State {
       [window orderFrontRegardless];
       return;
     case Keyboard::None:
-      // A chooser of OmaCap's takes the keyboard next (ChooserWatch), whether
-      // or not OmaCap activates. The user just asked for it, so ask now.
+      // A chooser of Turin's takes the keyboard next (ChooserWatch), whether
+      // or not Turin activates. The user just asked for it, so ask now.
       // Ordered out and back in, the overlay stops being key now.
       [NSApp activate];
       if (window.isKeyWindow) {
@@ -251,7 +251,7 @@ struct OverlaySurface::State {
   }
 
   /// Gives the keyboard back to the app the overlay took it from, unless
-  /// the user has moved on or something of OmaCap's took over.
+  /// the user has moved on or something of Turin's took over.
   void handBack() const {
     if (!previous || previous.terminated || !onCocoa() || !NSApp.active)
       return;
@@ -283,7 +283,7 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
   if (!widget.isWindow())
     return nullptr;
   // Before the native window exists: changing flags afterwards recreates it.
-  // A tool window is an NSPanel, the kind that can be key without OmaCap
+  // A tool window is an NSPanel, the kind that can be key without Turin
   // being the active app.
   const Qt::WindowFlags flags = widget.windowFlags() | Qt::Tool | Qt::FramelessWindowHint;
   if (widget.windowFlags() != flags)
@@ -300,7 +300,7 @@ std::unique_ptr<OverlaySurface> OverlaySurface::attach(QWidget &widget, QScreen 
     if (front && ![front isEqual:NSRunningApplication.currentApplication]) {
       state.previous = front;
     } else {
-      // OmaCap is in front because an overlay this one replaces took the
+      // Turin is in front because an overlay this one replaces took the
       // keyboard: the app that overlay took it from gets it back from this.
       for (const State *other : std::as_const(State::all()) | std::views::reverse)
         if (other->previous) {

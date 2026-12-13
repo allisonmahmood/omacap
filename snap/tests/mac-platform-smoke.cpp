@@ -110,9 +110,9 @@ bool checkPaths(QString &error) {
                                   QFileDevice::ExeOwner | QFileDevice::ReadUser |
                                   QFileDevice::WriteUser | QFileDevice::ExeUser);
   };
-  if (omacapRuntimeDir() != runtime || !privateDirectory(runtime)) {
+  if (turinRuntimeDir() != runtime || !privateDirectory(runtime)) {
     error = QStringLiteral("The runtime directory is not the private OMACAP_RUNTIME_DIR: %1")
-                .arg(omacapRuntimeDir());
+                .arg(turinRuntimeDir());
     return false;
   }
   const QString snap = secureRuntimeDirectory();
@@ -150,7 +150,7 @@ bool checkRuntimeDirectorySafety(QString &error) {
     return false;
   }
   qputenv("OMACAP_RUNTIME_DIR", link.toUtf8());
-  if (const QString shown = omacapRuntimeDir(); !shown.isEmpty()) {
+  if (const QString shown = turinRuntimeDir(); !shown.isEmpty()) {
     error = QStringLiteral("A symlinked runtime directory was accepted: %1").arg(shown);
     return false;
   }
@@ -165,10 +165,10 @@ bool checkRuntimeDirectorySafety(QString &error) {
 
   const QString missing = scratch.filePath(QStringLiteral("missing/run"));
   qputenv("OMACAP_RUNTIME_DIR", missing.toUtf8());
-  if (omacapRuntimeDir() != missing || !privateDirectory(missing) ||
+  if (turinRuntimeDir() != missing || !privateDirectory(missing) ||
       !privateDirectory(scratch.filePath(QStringLiteral("missing")))) {
     error = QStringLiteral("A missing runtime directory was not created 0700: %1")
-                .arg(omacapRuntimeDir());
+                .arg(turinRuntimeDir());
     return false;
   }
 
@@ -182,17 +182,17 @@ bool checkRuntimeDirectorySafety(QString &error) {
     return false;
   }
   qputenv("OMACAP_RUNTIME_DIR", loose.toUtf8());
-  if (omacapRuntimeDir() != loose || !privateDirectory(loose)) {
+  if (turinRuntimeDir() != loose || !privateDirectory(loose)) {
     error = QStringLiteral("A 0755 runtime directory was not tightened to 0700");
     return false;
   }
 
   // Relative, the agent's lock and socket would land in whatever directory
-  // each OmaCap was started from.
-  const QString relative = QStringLiteral("omacap-relative-runtime-check/run");
+  // each Turin was started from.
+  const QString relative = QStringLiteral("turin-relative-runtime-check/run");
   const bool relativeExisted = QFileInfo::exists(relative);
   qputenv("OMACAP_RUNTIME_DIR", relative.toUtf8());
-  if (const QString shown = omacapRuntimeDir(); !shown.isEmpty() ||
+  if (const QString shown = turinRuntimeDir(); !shown.isEmpty() ||
       !secureRuntimeDirectory().isEmpty() || QFileInfo::exists(relative) != relativeExisted) {
     error = QStringLiteral("A relative runtime directory was accepted: %1").arg(shown);
     return false;
@@ -208,7 +208,7 @@ bool checkRuntimeDirectorySafety(QString &error) {
     return false;
   }
   const QString linkedCaches = scratch.filePath(QStringLiteral("LinkedCaches"));
-  const QString elsewhere = scratch.filePath(QStringLiteral("elsewhere-omacap"));
+  const QString elsewhere = scratch.filePath(QStringLiteral("elsewhere-turin"));
   const QString linkedRun = scratch.filePath(QStringLiteral("RunLinkedCaches"));
   if (!QDir().mkpath(linkedCaches) || !QDir().mkpath(elsewhere) ||
       !QFile::link(elsewhere, QDir(linkedCaches).filePath(QStringLiteral("omacap"))) ||
@@ -264,7 +264,7 @@ bool checkStatusKeyText(QString &error) {
 QString refusal(const QStringList &arguments) {
   QCommandLineParser parser;
   configureCaptureCommandLine(parser);
-  if (!parser.parse(QStringList{QStringLiteral("omacap")} + arguments))
+  if (!parser.parse(QStringList{QStringLiteral("Turin")} + arguments))
     return parser.errorText();
   const auto request = resolveCaptureRequest(parser);
   return request ? QString() : request.error().message;
@@ -637,7 +637,7 @@ bool checkClipboard(QString &error) {
     }
   }
 
-  // OmaCap.app turns Qt's own limit off (0) for the tall images it opens;
+  // Turin.app turns Qt's own limit off (0) for the tall images it opens;
   // the clipboard still keeps a ceiling. A 16384 px square, a gigabyte
   // decoded, is refused from a tiny PNG whichever decoder reads it, and a
   // picture of ordinary size still pastes.

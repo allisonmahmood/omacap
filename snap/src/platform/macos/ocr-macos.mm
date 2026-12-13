@@ -26,7 +26,7 @@ bool sameRow(const QRectF &a, const QRectF &b) {
 
 /// Recognized lines (boxes in any space with y growing down) in reading
 /// order: rows top to bottom, each left to right, joined by a space within a
-/// row and a newline between rows. omacap-mac-tests reaches it through
+/// row and a newline between rows. turin-mac-tests reaches it through
 /// mac-platform-smoke.hpp.
 QString ocrReadingOrder(std::vector<std::pair<QRectF, QString>> lines) {
   std::ranges::sort(lines, {}, [](const auto &line) { return line.first.top(); });

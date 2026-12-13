@@ -31,7 +31,7 @@ const QString kExecutablePath = [] {
 }();
 } // namespace
 
-bool launchOmacap(const QStringList &arguments) {
+bool launchTurin(const QStringList &arguments) {
   return !kExecutablePath.isEmpty() &&
          QProcess::startDetached(kExecutablePath, arguments);
 }
@@ -60,8 +60,8 @@ void prepareChooserWindow() {
   QProcess process;
   process.start(QStringLiteral("hyprctl"),
                 {QStringLiteral("eval"),
-                 QStringLiteral("hl.window_rule({ name = \"omacap-chooser\", "
-                                "match = { class = \"^omacap$\", "
+                 QStringLiteral("hl.window_rule({ name = \"turin-chooser\", "
+                                "match = { class = \"^turin$\", "
                                 "title = \"^(Save screenshot as|Choose a "
                                 "backdrop (image|colour))$\" }, "
                                 "float = true, center = true, opacity = 1 })")});

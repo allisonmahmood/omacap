@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // Aims the selected zoom on the preview: the area it zooms to is lit and the rest dimmed.
 // Drag the area, or click to centre it; the wheel or a corner changes the amount. Each drag,
