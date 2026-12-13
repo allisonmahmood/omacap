@@ -23,7 +23,7 @@
 #include <QKeyEvent>
 #include <QList>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPixmap>
 #include <QPalette>
 #include <QPen>
 #include <QPointer>
@@ -81,10 +81,10 @@ protected:
     const QRectF pill = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     const bool hovered = underMouse();
     if (primary_) {
-      painter.setPen(Qt::NoPen);
-      painter.setBrush(isDown() ? theme.accent.darker(118)
-                       : hovered ? theme.accent.lighter(108)
-                                 : theme.accent);
+      painter.setPen(QPen(theme.buttonSelectedBorder.brush(pill), theme.outline));
+      painter.setBrush(isDown() ? theme.primary.darker(118)
+                       : hovered ? theme.primary.lighter(108)
+                                 : theme.primary);
     } else {
       painter.setPen(QPen((hovered ? theme.buttonHoverBorder : theme.buttonBorder).brush(pill), 1));
       painter.setBrush(isDown() ? theme.buttonSelected
@@ -93,7 +93,7 @@ protected:
     }
     painter.drawRoundedRect(pill, 9, 9);
     painter.setFont(chromeFont(13, primary_));
-    painter.setPen(primary_ ? theme.accentText : theme.buttonText);
+    painter.setPen(primary_ ? theme.primaryText : theme.buttonText);
     painter.drawText(rect(), Qt::AlignCenter, text());
   }
 
@@ -219,34 +219,12 @@ protected:
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), theme.canvasSurface);
 
-    // Turin's mark: a viewfinder's corners around a point.
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(chromeAlpha(theme.accent, 38));
-    painter.drawRoundedRect(mark_, 12, 12);
-    const QRectF frame = mark_.adjusted(11, 11, -11, -11);
-    QPainterPath corners;
-    for (const qreal towardX : {1.0, -1.0}) {
-      for (const qreal towardY : {1.0, -1.0}) {
-        const QPointF corner(towardX > 0 ? frame.left() : frame.right(),
-                             towardY > 0 ? frame.top() : frame.bottom());
-        corners.moveTo(corner.x() + towardX * 7, corner.y());
-        corners.lineTo(corner.x() + towardX * 4, corner.y());
-        corners.quadTo(corner, QPointF(corner.x(), corner.y() + towardY * 4));
-        corners.lineTo(corner.x(), corner.y() + towardY * 7);
-      }
-    }
-    painter.setPen(QPen(theme.accent, 2.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPath(corners);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(theme.accent);
-    painter.drawEllipse(mark_.center(), 2.6, 2.6);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawPixmap(mark_, icon_, icon_.rect());
 
     if (!steps_.isEmpty()) {
       const QRectF panel = steps_.adjusted(0.5, 0.5, -0.5, -0.5);
-      painter.setPen(QPen(theme.buttonBorder.brush(panel), 1));
-      painter.setBrush(theme.button);
-      painter.drawRoundedRect(panel, 12, 12);
+      drawChromePanel(painter, panel, theme, 12);
       painter.setFont(chromeFont(12, true));
       for (qsizetype index = 0; index < numbers_.size(); ++index) {
         painter.setPen(Qt::NoPen);
@@ -306,7 +284,7 @@ private:
     steps_ = {};
     const qreal inner = kWidth - 2 * kSide;
     qreal y = 14;
-    mark_ = QRectF(kSide, y, 44, 44);
+    mark_ = QRectF(kSide - 6, y, 58, 58);
     y = mark_.bottom() + 18;
     y = place(granted_ ? u"Screen recording is on"_s : u"Allow screen recording"_s,
               headlineFont(24), inner, false, kSide, y) +
@@ -393,6 +371,7 @@ private:
   std::function<void()> onGranted_;
   /// Which of its two things the window says.
   bool granted_ = false;
+  const QPixmap icon_{u":/Turin.iconset/icon_128x128.png"_s};
   QRectF mark_;
   QRectF steps_;
   QList<QRectF> numbers_;

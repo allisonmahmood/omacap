@@ -95,7 +95,7 @@ QRectF CaptureEditor::lookPopoverRect() const {
   const QRectF anchor = toolbarButtonRect(anchorAction);
   const qreal x = std::clamp(anchor.center().x() - kWidth / 2.0, 8.0,
                              std::max(8.0, width() - kWidth - 8.0));
-  return {x, anchor.bottom() + 4.0, kWidth, height};
+  return {x, anchor.bottom() + kPopoverGap, kWidth, height};
 }
 
 QVector<CaptureEditor::LookControl> CaptureEditor::lookControls() const {
@@ -352,9 +352,7 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
   const ChromeTheme &theme = chromeTheme();
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(theme.panelBorder.brush(panel), 1));
-  painter.setBrush(theme.surface);
-  painter.drawRoundedRect(panel, 9, 9);
+  drawChromePanel(painter, panel, theme, 9);
 
   // Title and the key that does the same without the popover.
   const QRectF title(panel.left() + kPad, panel.top() + kPad - 2,
@@ -366,7 +364,7 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
           ? std::pair{QStringLiteral("Frame"),
                       platformKeyText(QStringLiteral("Shift+B shadow"))}
           : std::pair{QStringLiteral("Glass"), QStringLiteral("window opacity")};
-  painter.setFont(chromeFont(11, true));
+  painter.setFont(chromeFont(14, true));
   painter.setPen(theme.foreground);
   painter.drawText(title, Qt::AlignLeft | Qt::AlignVCenter, name);
   painter.setFont(chromeFont(11));
@@ -429,8 +427,8 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
       const qreal value = look_.*(slider->value);
       const qreal t =
           std::clamp((value - slider->low) / (slider->high - slider->low), 0.0, 1.0);
-      painter.setFont(chromeFont(11));
-      painter.setPen(theme.muted);
+      painter.setFont(chromeFont(12, true));
+      painter.setPen(theme.foreground);
       painter.drawText(QRectF(control.rect.left(), control.rect.top(),
                               kLabelWidth, kRow),
                        Qt::AlignLeft | Qt::AlignVCenter, control.label);
@@ -440,15 +438,15 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
       // Opacity only applies to Custom glass; elsewhere it reads as idle.
       const bool live = control.id != QStringLiteral("opacity") ||
                         look_.glass == Glass::Custom;
-      painter.setBrush(live ? theme.accent : chromeAlpha(theme.foreground, 90));
+      painter.setBrush(live ? theme.primary : chromeAlpha(theme.foreground, 90));
       painter.drawRoundedRect(QRectF(track.topLeft(),
                                      QSizeF(track.width() * t, track.height())),
                               2, 2);
       const QPointF knob(track.left() + track.width() * t, track.center().y());
       const bool active = lookSlider_ == control.id ||
                           track.adjusted(-6, -10, 6, 10).contains(cursor_);
-      painter.setBrush(theme.foreground);
-      painter.setPen(QPen(live ? theme.accent : theme.muted, active ? 2.5 : 1.5));
+      painter.setBrush(live ? theme.primary : theme.surface);
+      painter.setPen(QPen(live ? theme.primaryText : theme.muted, active ? 2.5 : 1.75));
       painter.drawEllipse(knob, 6, 6);
       QString text;
       if (control.id == QStringLiteral("corners"))
@@ -456,7 +454,7 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
             qRound(value * framedCanvas(selection_.size(), look_).width()));
       else
         text = QStringLiteral("%1%").arg(qRound(value * 100));
-      painter.setFont(chromeFont(11, true));
+      painter.setFont(chromeMonoFont(11, true));
       painter.setPen(theme.foreground);
       painter.drawText(QRectF(control.rect.right() - kValueWidth,
                               control.rect.top(), kValueWidth, kRow),
@@ -464,8 +462,8 @@ void CaptureEditor::paintLookPopover(QPainter &painter) {
       break;
     }
     case LookControl::Kind::Label:
-      painter.setFont(chromeFont(11));
-      painter.setPen(theme.muted);
+      painter.setFont(chromeFont(12, true));
+      painter.setPen(theme.foreground);
       painter.drawText(control.rect, Qt::AlignLeft | Qt::AlignVCenter,
                        control.label);
       break;

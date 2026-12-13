@@ -378,7 +378,7 @@ bool launchResidentApp() {
   NSDictionary<NSString *, NSString *> *inherited = NSProcessInfo.processInfo.environment;
   NSMutableDictionary<NSString *, NSString *> *environment = [NSMutableDictionary dictionary];
   for (NSString *name in inherited)
-    if ([name hasPrefix:@"OMACAP_"])
+    if ([name hasPrefix:@"OMACAP_"] || [name isEqualToString:@"TURIN_THEME"])
       environment[name] = inherited[name];
   configuration.environment = environment;
   // The handler runs on another queue, and may outlive the wait.

@@ -14,7 +14,7 @@ Item {
     property bool solid: false
     property bool selected: false
     readonly property bool hovered: mouse.containsMouse
-    readonly property color ink: accent ? theme.accentText : selected ? theme.buttonSelectedText : hovered ? theme.buttonHoverText : theme.buttonText
+    readonly property color ink: accent ? theme.primaryText : selected ? theme.buttonSelectedText : hovered ? theme.buttonHoverText : theme.buttonText
 
     signal clicked()
 
@@ -23,10 +23,11 @@ Item {
     opacity: enabled ? 1 : 0.4
 
     ChromeBox {
+        borderWidth: theme.outline
         anchors.fill: parent
         radius: 7
-        fill: chip.accent ? theme.accent : chip.solid ? theme.surface : chip.selected ? theme.buttonSelected : chip.hovered ? theme.buttonHover : theme.button
-        border: chip.solid ? "active" : chip.selected ? "buttonSelected" : chip.hovered ? "buttonHover" : "button"
+        fill: chip.accent ? theme.primary : chip.solid ? theme.surface : chip.selected ? theme.buttonSelected : chip.hovered ? theme.buttonHover : theme.button
+        border: chip.accent ? "buttonSelected" : chip.solid ? "active" : chip.selected ? "buttonSelected" : chip.hovered ? "buttonHover" : "button"
     }
 
     Row {

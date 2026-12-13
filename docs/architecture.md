@@ -220,6 +220,19 @@ capture. Each surface is a QML item it hosts in a window it owns:
   session ends, or is discarded.
 
 Opening a file goes straight to the editor. The process exits once its session has ended
-and no surface is open. The chrome is painted with Omasnap's own theme, fonts and icon code
-(`src/theme.*`, `src/chrome-items.*`, `src/video-icons.*`), so it follows the Omarchy theme
-live and looks like Omasnap.
+and no surface is open.
+
+### Changing Turin’s appearance
+
+Edit the Viewfinder colours, outline weight and shadow offset in
+[`ChromeTheme`](../snap/src/chrome-theme.hpp). The screenshot editor and recording
+controls use `drawChromePanel`. The video editor reads the same values through
+[`Theme`](../src/theme.h) and [`ChromePanel.qml`](../qml/ChromePanel.qml).
+`TURIN_THEME=dark` selects the dark palette. `TURIN_THEME=system` follows Omarchy or
+the Mac appearance bridge live. An explicit `OMACAP_THEME_ROOT` also selects a live
+palette on Linux. Keep these colours separate from `CaptureLook` and video edits,
+which determine the pixels in an export.
+
+[`packaging/turin.svg`](../packaging/turin.svg) supplies the desktop icon. The Mac
+build generates the Finder icon and permission window artwork from it. The menu
+bar uses a monochrome template drawn in [`menu-bar.mm`](../macos/ui/menu-bar.mm).

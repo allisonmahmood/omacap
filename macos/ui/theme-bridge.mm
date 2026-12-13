@@ -439,6 +439,10 @@ QColor readableOn(QColor color, const QColor &surface, qreal least) {
 }
 
 void startMacThemeBridge() {
+  if (!useSystemChrome()) {
+    initializeChromeTheme({});
+    return;
+  }
   const Descriptor folder = openValidatedThemeDir();
   if (!folder) {
     // Closed: no file written, no notification heard, no directory read or

@@ -6,7 +6,6 @@
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QScreen>
 #include <QWidget>
 #include <ctime>
@@ -23,7 +22,7 @@ qint64 monotonicNow() {
 namespace {
 const QColor recordRed(242, 107, 82);
 constexpr int radius = 10;
-const QSize hudSize(124, 40), countdownSize(300, 150);
+const QSize hudSize(130, 44), countdownSize(300, 150);
 // The HUD's stop button, in HUD coordinates.
 const QRect stopButton(89, 5, 30, 30);
 
@@ -32,11 +31,6 @@ QScreen *screenNamed(const QString &name) {
         if (screen->name() == name)
             return screen;
     return nullptr;
-}
-
-QString themeDirectory() {
-    const QString root = qEnvironmentVariable("OMACAP_THEME_ROOT");
-    return root.isEmpty() ? chromeThemeDirectory() : root + "/theme";
 }
 
 // Waits until the compositor has processed every request sent so far, without dispatching
@@ -51,12 +45,9 @@ void roundTrip() {
 }
 
 void panel(QPainter &painter, const QRect &bounds, const ChromeTheme &theme) {
-    const QRectF box = QRectF(bounds).adjusted(.5, .5, -.5, -.5);
-    QPainterPath path;
-    path.addRoundedRect(box, radius, radius);
-    painter.fillPath(path, theme.surface);
-    painter.setPen(QPen(theme.panelBorder.brush(box), 1));
-    painter.drawPath(path);
+    const qreal inset = theme.outline / 2.;
+    const qreal end = inset + theme.shadowOffset;
+    drawChromePanel(painter, QRectF(bounds).adjusted(inset, inset, -end, -end), theme, radius);
 }
 } // namespace
 
@@ -123,7 +114,7 @@ RecordingChrome::RecordingChrome(const RecordRequest &request, const QString &st
     for (QScreen *screen : QGuiApplication::screens())
         monitors.append({screen->name(), screen->geometry()});
     layout = layoutRecording(request, monitors, hudSize, countdownSize);
-    theme = std::make_unique<ChromeThemeWatcher>(themeDirectory());
+    theme = std::make_unique<ChromeThemeWatcher>(chromeThemeDirectory());
     connect(theme.get(), &ChromeThemeWatcher::changed, this, [this] {
         for (auto &surface : surfaces)
             surface->update();
@@ -288,13 +279,13 @@ void RecordingChrome::paintHud(QPainter &painter, const QRect &bounds) const {
     panel(painter, bounds, colors);
     painter.setPen(Qt::NoPen);
     painter.setBrush(recordRed);
-    painter.drawEllipse(QRectF(12, bounds.height() / 2. - 5, 10, 10));
+    painter.drawEllipse(QRectF(12, stopButton.center().y() - 4, 10, 10));
     const qint64 seconds = elapsed.isValid() ? elapsed.elapsed() / 1000 : 0;
     painter.setPen(colors.foreground);
     painter.setFont(chromeMonoFont(13, true));
-    painter.drawText(QRect(30, 0, 54, bounds.height()), Qt::AlignVCenter | Qt::AlignLeft,
+    painter.drawText(QRect(30, stopButton.y(), 54, stopButton.height()), Qt::AlignVCenter | Qt::AlignLeft,
                      QString("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
-    // Omasnap's toolbar button, with the stop glyph in the recording red at 18 px.
+    // Keep the stop target aligned with the timer.
     const QRectF face = QRectF(stopButton).adjusted(.5, .5, -.5, -.5);
     const ChromeThemeBorder &edge = stopHovered ? colors.buttonHoverBorder : colors.buttonBorder;
     painter.setPen(QPen(edge.brush(face), 1));
@@ -304,6 +295,6 @@ void RecordingChrome::paintHud(QPainter &painter, const QRect &bounds) const {
     painter.translate(face.center());
     painter.scale(18. / 19, 18. / 19);
     painter.translate(-face.center());
-    drawVideoIcon(painter, face, "stop", recordRed);
+    drawVideoIcon(painter, face, "stop", colors.foreground);
     painter.restore();
 }

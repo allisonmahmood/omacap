@@ -549,8 +549,8 @@ private:
   [[nodiscard]] int hoveredSpotlightAt(const QPointF &position) const;
   [[nodiscard]] QRectF normalizedSelection(const QPointF &first,
                                            const QPointF &second) const;
-  /// Top edge of the toolbar row: pinned under the key guide when
-  /// windowed, hugging the canvas on the overlay. Popovers anchor to it.
+  // Clear the toolbar group's padding, outline and shadow.
+  static constexpr qreal kPopoverGap = 12;
   [[nodiscard]] QRectF colorPaletteRect() const;
   [[nodiscard]] QRectF customColorPanelRect() const;
   [[nodiscard]] QRectF shapeMenuRect() const;
@@ -620,7 +620,7 @@ private:
   /// midpoint x of each gap between groups is appended to it, in widget
   /// space, for the divider lines drawn between clusters.
   [[nodiscard]] QVector<ToolbarButton>
-  toolbarButtons(QVector<qreal> *groupDividers = nullptr,
+  toolbarButtons(QVector<QRectF> *groups = nullptr,
                  bool includeSubmenus = true) const;
   [[nodiscard]] QRectF toolbarButtonRect(const QString &action) const;
   [[nodiscard]] QColor annotationColor() const;

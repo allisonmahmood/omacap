@@ -16,8 +16,8 @@ Item {
             return Qt.point(0, 0);
         const origin = anchor.mapToItem(null, 0, 0);
         const left = Math.max(8, Math.min(origin.x + anchor.width / 2 - width / 2, Window.width - width - 8));
-        const above = origin.y - height - 7;
-        return Qt.point(left - origin.x, (above < 6 ? origin.y + anchor.height + 7 : above) - origin.y);
+        const above = origin.y - height - 12;
+        return Qt.point(left - origin.x, (above < 6 ? origin.y + anchor.height + 12 : above) - origin.y);
     }
 
     visible: shown && text !== ""

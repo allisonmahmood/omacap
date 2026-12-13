@@ -4,7 +4,7 @@
 #include <QFont>
 #include <QObject>
 
-// The live Omarchy theme, as Omasnap paints its chrome: the one source of colours and
+// The same palette as the screenshot editor supplies the colours and
 // fonts for Turin's video UI. QML reads it as the `theme` context property; painted
 // chrome items (src/chrome-items.h) read the full ChromeTheme, gradient borders included.
 // $OMACAP_THEME_ROOT replaces ~/.local/state/omarchy/current, for tests.
@@ -16,6 +16,14 @@ class Theme : public QObject {
     Q_PROPERTY(QColor muted READ muted NOTIFY changed)
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
     Q_PROPERTY(QColor accentText READ accentText NOTIFY changed)
+    Q_PROPERTY(QColor primary READ primary NOTIFY changed)
+    Q_PROPERTY(QColor primaryText READ primaryText NOTIFY changed)
+    Q_PROPERTY(QColor tool READ tool NOTIFY changed)
+    Q_PROPERTY(QColor toolText READ toolText NOTIFY changed)
+    Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
+    Q_PROPERTY(QColor onScrim READ onScrim NOTIFY changed)
+    Q_PROPERTY(int outline READ outline NOTIFY changed)
+    Q_PROPERTY(int shadowOffset READ shadowOffset NOTIFY changed)
     Q_PROPERTY(QColor warning READ warning NOTIFY changed)
     Q_PROPERTY(QColor button READ button NOTIFY changed)
     Q_PROPERTY(QColor buttonHover READ buttonHover NOTIFY changed)
@@ -37,6 +45,14 @@ class Theme : public QObject {
     QColor muted() const { return chrome().muted; }
     QColor accent() const { return chrome().accent; }
     QColor accentText() const { return chrome().accentText; }
+    QColor primary() const { return chrome().primary; }
+    QColor primaryText() const { return chrome().primaryText; }
+    QColor tool() const { return chrome().tool; }
+    QColor toolText() const { return chrome().toolText; }
+    QColor shadow() const { return chrome().shadow; }
+    QColor onScrim() const { return chrome().onScrim; }
+    int outline() const { return chrome().outline; }
+    int shadowOffset() const { return chrome().shadowOffset; }
     QColor warning() const { return chrome().warning; }
     QColor button() const { return chrome().button; }
     QColor buttonHover() const { return chrome().buttonHover; }

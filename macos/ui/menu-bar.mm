@@ -17,7 +17,6 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPen>
 #include <QPointer>
 #include <QRawFont>
@@ -349,24 +348,7 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF card = QRectF(rect()).adjusted(kShadow, kShadow, -kShadow, -kShadow);
-    QPainterPath shape;
-    shape.addRoundedRect(card, kRadius, kRadius);
-
-    // A soft shadow, kept out from under the card: it is not quite opaque.
-    painter.save();
-    QPainterPath around;
-    around.addRect(rect());
-    painter.setClipPath(around.subtracted(shape));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 5));
-    for (int spread = kShadow - 3; spread >= 1; --spread)
-      painter.drawRoundedRect(card.adjusted(-spread, 3 - spread, spread, 3 + spread),
-                              kRadius + spread, kRadius + spread);
-    painter.restore();
-
-    painter.setPen(QPen(theme.panelBorder.brush(card), 1));
-    painter.setBrush(theme.surface);
-    painter.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), kRadius, kRadius);
+    drawChromePanel(painter, card, theme, kRadius);
 
     QFont title(annotationTextFontName(TextFont::InterDisplay));
     title.setWeight(QFont::DemiBold);
@@ -445,7 +427,7 @@ private:
     for (qsizetype index = 0; index < caps.size(); ++index) {
       const QRectF cap(x, row.center().y() - height / 2.0, widths[index], height);
       painter.setPen(outline);
-      painter.setBrush(theme.button);
+      painter.setBrush(theme.buttonHover);
       painter.drawRoundedRect(cap.adjusted(0.5, 0.5, -0.5, -0.5), height / 4.5, height / 4.5);
       painter.setFont(keyCapFont(caps[index], pixelSize));
       painter.setPen(theme.foreground);
@@ -490,11 +472,11 @@ private:
 void drawStatusGlyph(NSRect bounds) {
   constexpr CGFloat inset = 2.75;
   constexpr CGFloat arm = 4.5;
-  constexpr CGFloat radius = 2.5;
-  constexpr CGFloat point = 1.75;
+  constexpr CGFloat radius = 1.25;
+  constexpr CGFloat point = 2.5;
   const NSRect frame = NSInsetRect(bounds, inset, inset);
   NSBezierPath *corners = [NSBezierPath bezierPath];
-  corners.lineWidth = 1.5;
+  corners.lineWidth = 2;
   corners.lineCapStyle = NSLineCapStyleRound;
   corners.lineJoinStyle = NSLineJoinStyleRound;
   for (const CGFloat towardX : {1.0, -1.0}) {

@@ -19,8 +19,8 @@ RowLayout {
 
     Text {
         text: setting.label
-        font: theme.font(12)
-        color: theme.alpha(theme.foreground, 180)
+        font: theme.font(12, true)
+        color: theme.foreground
         Layout.preferredWidth: 74
     }
 
@@ -38,7 +38,7 @@ RowLayout {
 
     Text {
         text: (setting.current * 100).toFixed(0) + setting.suffix
-        font: theme.mono(11)
+        font: theme.mono(11, true)
         color: theme.foreground
         horizontalAlignment: Text.AlignRight
         Layout.preferredWidth: 34

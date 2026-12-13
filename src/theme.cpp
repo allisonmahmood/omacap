@@ -1,31 +1,19 @@
 #include "theme.h"
 #include "overlay-chrome.hpp"
 #include <QApplication>
-#include <QDir>
 #include <QFileInfo>
 
-namespace {
-QString themeRoot() {
-    QString root = qEnvironmentVariable("OMACAP_THEME_ROOT");
-    if (!root.isEmpty())
-        return root;
-    root = qEnvironmentVariable("XDG_STATE_HOME", QDir::homePath() + "/.local/state") +
-           "/omarchy/current";
-    return QDir(root).exists() ? root : QDir::homePath() + "/.config/omarchy/current";
-}
-} // namespace
-
 Theme::Theme(QObject *parent)
-    : QObject(parent), root(themeRoot()), watcher(root + "/theme") {
-    connect(&watcher, &ChromeThemeWatcher::changed, this, [this] {
+    : QObject(parent), root(omarchyCurrentDirectory()), watcher(chromeThemeDirectory()) {
+    const auto apply = [this] {
         // Choosers are Qt widget dialogs; style them as Omasnap styles its file chooser.
         if (auto app = qobject_cast<QApplication *>(QCoreApplication::instance())) {
-            const QString files = chrome().fileDialogStyleSheet();
-            app->setStyleSheet(chrome().tooltipStyleSheet() + files +
-                               QString(files).replace("QFileDialog", "QColorDialog"));
+            app->setStyleSheet(chrome().tooltipStyleSheet() + chrome().fileDialogStyleSheet());
         }
         emit changed();
-    });
+    };
+    connect(&watcher, &ChromeThemeWatcher::changed, this, apply);
+    apply();
 }
 
 QString Theme::wallpaper() const {

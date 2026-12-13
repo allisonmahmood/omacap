@@ -150,17 +150,13 @@ private:
 namespace {
 constexpr std::array<qreal, 3> kTextSizes{2.0, 5.0, 9.0};
 constexpr std::array<const char *, 3> kTextSizeNames{"S", "M", "L"};
-constexpr qreal kToolbarWidth = 917;
+// 23 buttons (Copy + Save is wider), 22 gaps and four panel breaks.
+constexpr qreal kToolbarGroupGap = 18;
+constexpr qreal kToolbarWidth = 22 * 36 + 40 + 22 * 2.5 + 4 * kToolbarGroupGap;
 // Toolbar row to the top of the image below it.
 constexpr qreal kToolbarImageGap = 18.0;
 // Preserve the editor's established top inset without capture-mode chrome.
 constexpr qreal kToolbarTop = 39.0;
-/// Extra spacing between toolbar groups (history / style / tools / actions),
-/// so the row reads as clusters rather than one flat strip. Ordinary gaps are
-/// tightened from 4px to 2.5px; across the gaps that pays for these three
-/// 10px additions. The look buttons (frame and glass) widen Omasnap's 840px
-/// envelope by two 36px buttons and their gaps.
-constexpr qreal kToolbarGroupGap = 10;
 constexpr qreal kMinimumRedactionExtent = 5.0;
 constexpr int kBackdropDim = 143;
 
@@ -696,9 +692,7 @@ void drawMeasureBadge(QPainter &painter, const QRect &bounds,
       std::clamp(y, margin,
                  std::max(margin, bounds.height() - height - margin)),
       width, height);
-  painter.setPen(QPen(chromeTheme().panelBorder.brush(pill), 1));
-  painter.setBrush(chromeTheme().surface);
-  painter.drawRoundedRect(pill, 6, 6);
+  drawChromePanel(painter, pill, chromeTheme(), 6);
   painter.setPen(chromeTheme().foreground);
   painter.drawText(pill, Qt::AlignCenter, text);
 }
@@ -2103,7 +2097,7 @@ QRectF CaptureEditor::colorPaletteRect() const {
       8.0 + (static_cast<qreal>(paletteConfig_.palette.size()) + 2.0) * 28.0;
   const qreal x = std::clamp(anchor.center().x() - paletteWidth / 2.0, 8.0,
                              std::max(8.0, width() - paletteWidth - 8.0));
-  return {x, anchor.bottom() + 4, paletteWidth, 36};
+  return {x, anchor.bottom() + kPopoverGap, paletteWidth, 36};
 }
 
 QRectF CaptureEditor::customColorPanelRect() const {
@@ -2120,12 +2114,12 @@ QRectF CaptureEditor::shapeMenuRect() const {
   QRectF anchor = toolbarButtonRect(QStringLiteral("tool-rectangle"));
   if (anchor.isEmpty())
     anchor = toolbarButtonRect(QStringLiteral("tool-ellipse"));
-  return {anchor.center().x() - 58, anchor.bottom() + 4, 116, 36};
+  return {anchor.center().x() - 58, anchor.bottom() + kPopoverGap, 116, 36};
 }
 
 QRectF CaptureEditor::textSizePanelRect() const {
   const QRectF anchor = toolbarButtonRect(QStringLiteral("tool-text"));
-  return {anchor.center().x() - 51, anchor.bottom() + 6, 102, 34};
+  return {anchor.center().x() - 51, anchor.bottom() + kPopoverGap, 102, 34};
 }
 
 void CaptureEditor::applyCustomColor(const QPointF &position) {
@@ -2718,7 +2712,7 @@ int CaptureEditor::windowInDirection(int current, int key) const {
 }
 
 QVector<CaptureEditor::ToolbarButton>
-CaptureEditor::toolbarButtons(QVector<qreal> *groupDividers,
+CaptureEditor::toolbarButtons(QVector<QRectF> *groups,
                               bool includeSubmenus) const {
   QVector<ToolbarButton> buttons;
   const qreal scale = toolbarScale(width());
@@ -2735,11 +2729,14 @@ CaptureEditor::toolbarButtons(QVector<qreal> *groupDividers,
                        std::move(label), std::move(tooltip), color});
     x += scaledWidth + gap;
   };
-  /// Marks the end of a logical cluster: widens the trailing gap and, when
-  /// the caller wants dividers drawn, records the gap's midpoint.
+  qsizetype start = 0;
   auto endGroup = [&]() {
-    if (groupDividers)
-      groupDividers->push_back(x - gap + groupGap / 2.0);
+    if (groups) {
+      const auto span = buttons.at(start).rect.united(buttons.last().rect);
+      const qreal pad = 5 * scale;
+      groups->push_back(span.adjusted(-pad, -pad, pad, pad));
+    }
+    start = buttons.size();
     x += groupGap;
   };
 
@@ -2821,7 +2818,9 @@ CaptureEditor::toolbarButtons(QVector<qreal> *groupDividers,
   add(36, QStringLiteral("copy"), {}, QStringLiteral("Copy only · Ctrl+C"));
   add(40, QStringLiteral("both"), {}, QStringLiteral("Copy and save · Enter"));
   add(36, QStringLiteral("save"), {}, QStringLiteral("Save only · Ctrl+S"));
+  endGroup();
   add(36, QStringLiteral("close"), {}, QStringLiteral("Close · Esc"));
+  endGroup();
 
   if (includeSubmenus && shapeMenuOpen_) {
     const QRectF menu = shapeMenuRect();
@@ -4402,9 +4401,7 @@ void CaptureEditor::paintOcrOverlay(QPainter &painter, const QRectF &image,
     y = std::max(68.0, height() - 60 - cardHeight);
   const QRectF card(x, y, cardWidth, cardHeight);
 
-  painter.setPen(QPen(chromeTheme().panelBorder.brush(card), 1));
-  painter.setBrush(chromeTheme().surface);
-  painter.drawRoundedRect(card, 10, 10);
+  drawChromePanel(painter, card, chromeTheme(), 10);
   painter.setPen(QPen(accent, 1.5));
   painter.setBrush(Qt::NoBrush);
   painter.drawRect(region);
@@ -8152,23 +8149,17 @@ void CaptureEditor::paintEdit(QPainter &painter) {
   painter.restore();
   paintOcrOverlay(painter, sourceImage, editScale());
   if (shapeMenuOpen_) {
-    painter.setPen(QPen(chromeTheme().panelBorder.brush(shapeMenuRect()), 1));
-    painter.setBrush(chromeTheme().surface);
-    painter.drawRoundedRect(shapeMenuRect(), 9, 9);
+    drawChromePanel(painter, shapeMenuRect(), chromeTheme(), 9);
   }
   if (colorPaletteOpen_) {
-    painter.setPen(QPen(chromeTheme().panelBorder.brush(colorPaletteRect()), 1));
-    painter.setBrush(chromeTheme().surface);
-    painter.drawRoundedRect(colorPaletteRect(), 9, 9);
+    drawChromePanel(painter, colorPaletteRect(), chromeTheme(), 9);
   }
   if (customColorPickerOpen_) {
     const QRectF panel = customColorPanelRect();
     const QRectF field = panel.adjusted(12, 12, -36, -12);
     const QRectF hue(panel.right() - 26, panel.top() + 12, 14,
                      panel.height() - 24);
-    painter.setPen(QPen(chromeTheme().panelBorder.brush(panel), 1));
-    painter.setBrush(chromeTheme().surface);
-    painter.drawRoundedRect(panel, 10, 10);
+    drawChromePanel(painter, panel, chromeTheme(), 10);
 
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor::fromHsvF(customHue_, 1.0, 1.0));
@@ -8263,8 +8254,8 @@ void CaptureEditor::paintEdit(QPainter &painter) {
   }
   painter.restore();
   if (cropAvailable) {
-    painter.setPen(QPen(chromeTheme().selectionBorder.brush(visibleImage), 2));
-    painter.setBrush(chromeTheme().foreground);
+    painter.setPen(QPen(chromeTheme().panelBorder.brush(visibleImage), 1.5));
+    painter.setBrush(chromeTheme().surface);
     for (const QRectF &handle : cropHandleRects())
       if (!handle.isEmpty())
         painter.drawRoundedRect(handle, 3, 3);
@@ -8273,17 +8264,10 @@ void CaptureEditor::paintEdit(QPainter &painter) {
   const QString currentTool = toolAction(tool_);
   const QFont buttonFont = chromeFont(11, true);
   painter.setFont(buttonFont);
-  QVector<qreal> toolbarDividers;
-  const QVector<ToolbarButton> buttons = toolbarButtons(&toolbarDividers);
-  if (!toolbarDividers.isEmpty()) {
-    const qreal scale = toolbarScale(width());
-    const qreal barHeight = 36 * scale;
-    const qreal barY = toolbarTop();
-    painter.setPen(QPen(chromeAlpha(chromeTheme().foreground, 30), 1));
-    for (const qreal dividerX : std::as_const(toolbarDividers))
-      painter.drawLine(QPointF(dividerX, barY + 6),
-                       QPointF(dividerX, barY + barHeight - 6));
-  }
+  QVector<QRectF> groups;
+  const QVector<ToolbarButton> buttons = toolbarButtons(&groups);
+  for (const QRectF &group : std::as_const(groups))
+    drawChromePanel(painter, group, chromeTheme());
   for (const ToolbarButton &button : buttons) {
     const bool selected =
         button.action == currentTool ||
@@ -8307,14 +8291,14 @@ void CaptureEditor::paintEdit(QPainter &painter) {
          button.action == QStringLiteral("color-%1").arg(colorIndex_));
     const bool hovered = button.rect.contains(cursor_);
     const ChromeTheme &theme = chromeTheme();
-    painter.setPen(QPen((selected ? theme.buttonSelectedBorder
-                        : hovered ? theme.buttonHoverBorder : theme.buttonBorder)
-                           .brush(button.rect), 1));
-    painter.setBrush(selected ? chromeTheme().buttonSelected
-                              : (hovered ? chromeTheme().buttonHover
-                                         : chromeTheme().button));
-    if (button.action == QStringLiteral("both"))
-      painter.setBrush(chromeTheme().accent);
+    const bool primary = button.action == QStringLiteral("both");
+    const auto &edge = selected || primary ? theme.buttonSelectedBorder
+                       : hovered ? theme.buttonHoverBorder : theme.buttonBorder;
+    painter.setPen(QPen(edge.brush(button.rect), theme.outline));
+    painter.setBrush(primary && hovered ? theme.primary.lighter(110)
+                     : primary ? theme.primary
+                     : selected ? theme.tool
+                     : hovered ? theme.buttonHover : theme.button);
     painter.drawRoundedRect(button.rect, 8, 8);
     if (button.action == QStringLiteral("look-backdrop") &&
         look_.backdrop != BackgroundStyle::Off) {
@@ -8351,9 +8335,8 @@ void CaptureEditor::paintEdit(QPainter &painter) {
                                      : button.action == QStringLiteral("look-backdrop")
                                            ? QStringLiteral("background")
                                            : button.action;
-      const QColor text = button.action == QStringLiteral("both")
-                              ? theme.accentText
-                          : selected ? theme.buttonSelectedText
+      const QColor text = primary ? theme.primaryText
+                          : selected ? theme.toolText
                           : hovered ? theme.buttonHoverText : theme.buttonText;
       drawToolbarIcon(painter, button.rect, icon, button.label, text);
     }
@@ -8361,9 +8344,7 @@ void CaptureEditor::paintEdit(QPainter &painter) {
   paintLookPopover(painter);
   if (textSizeMenuOpen_ && !colorPaletteOpen_ && !customColorPickerOpen_) {
     const QRectF panel = textSizePanelRect();
-    painter.setPen(QPen(chromeTheme().panelBorder.brush(panel), 1));
-    painter.setBrush(chromeTheme().surface);
-    painter.drawRoundedRect(panel, 9, 9);
+    drawChromePanel(painter, panel, chromeTheme(), 9);
     painter.setFont(chromeFont(11, true));
     for (int index = 0; index < 3; ++index) {
       const QRectF item(panel.left() + index * 34, panel.top(), 34,

@@ -10,6 +10,22 @@
 
 #include <algorithm>
 
+void drawChromePanel(QPainter &painter, const QRectF &bounds,
+                     const ChromeTheme &theme, qreal radius) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing);
+  if (theme.shadowOffset) {
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(theme.shadow);
+    painter.drawRoundedRect(bounds.translated(theme.shadowOffset, theme.shadowOffset),
+                            radius, radius);
+  }
+  painter.setPen(QPen(theme.panelBorder.brush(bounds), theme.outline));
+  painter.setBrush(theme.surface);
+  painter.drawRoundedRect(bounds, radius, radius);
+  painter.restore();
+}
+
 QFont chromeFont(int pixelSize, bool bold) {
   static const QFont base = [] {
     QFont font;
@@ -52,9 +68,7 @@ QRectF drawModeBadge(QPainter &painter, const QRect &bounds,
   const int badgeWidth = painter.fontMetrics().horizontalAdvance(badge) + 24;
   const QRectF badgeRect((bounds.width() - badgeWidth) / 2.0, 12, badgeWidth,
                          32);
-  painter.setPen(QPen(chromeTheme().panelBorder.brush(badgeRect), 1));
-  painter.setBrush(chromeTheme().surface);
-  painter.drawRoundedRect(badgeRect, 10, 10);
+  drawChromePanel(painter, badgeRect, chromeTheme(), 10);
   painter.setPen(accent);
   painter.drawText(badgeRect, Qt::AlignCenter, badge);
   if (closeRect) {
@@ -90,11 +104,11 @@ void drawHotkeyLegend(QPainter &painter, const QRect &bounds,
   for (int index = 0; index < entries.size(); ++index) {
     const qreal y =
         bounds.height() - marginBottom - (index + 1) * rowHeight;
-    painter.setPen(chromeAlpha(chromeTheme().muted, 165));
+    painter.setPen(chromeAlpha(chromeTheme().onScrim, 165));
     painter.drawText(QRectF(marginLeft, y, keyWidth, rowHeight - 2),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      platformKeyText(entries.at(index).first));
-    painter.setPen(chromeAlpha(chromeTheme().foreground, 130));
+    painter.setPen(chromeAlpha(chromeTheme().onScrim, 130));
     painter.drawText(
         QRectF(marginLeft + keyWidth + keyGap, y,
                bounds.width() - marginLeft - keyWidth - keyGap - 14,
@@ -193,9 +207,7 @@ void drawAnchoredHotkeyLegend(QPainter &painter, const QRect &bounds,
       std::clamp(anchorAbove.center().x() - width / 2.0, 14.0,
                  std::max(14.0, bounds.width() - width - 14.0));
   const QRectF panel(x, 14.0, width, height);
-  painter.setPen(QPen(chromeTheme().panelBorder.brush(panel), 1));
-  painter.setBrush(chromeTheme().surface);
-  painter.drawRoundedRect(panel, 11, 11);
+  drawChromePanel(painter, panel, chromeTheme(), 11);
   painter.setFont(font);
   for (int index = 0; index < entries.size(); ++index) {
     const int column = std::min(index / layout.rows, layout.columns - 1);
@@ -227,9 +239,7 @@ void drawStatusPill(QPainter &painter, const QRect &bounds,
   const int width = painter.fontMetrics().horizontalAdvance(text) + 28;
   const QRectF pill((bounds.width() - width) / 2.0, bounds.height() - 42.0,
                     width, 30);
-  painter.setPen(QPen(chromeTheme().panelBorder.brush(pill), 1));
-  painter.setBrush(chromeTheme().surface);
-  painter.drawRoundedRect(pill, 10, 10);
+  drawChromePanel(painter, pill, chromeTheme(), 10);
   painter.setPen(chromeTheme().foreground);
   painter.drawText(pill, Qt::AlignCenter, text);
 }

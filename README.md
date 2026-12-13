@@ -10,9 +10,7 @@ Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screen
 
 [Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/omacap/blob/main/LICENSE)
 
-![Turin's video editor over a dimmed desktop: a terminal demo on a forest backdrop at 87% opacity, the transparency popover open and a zoom on the timeline](docs/images/studio.webp)
-
-*The real video editor, shown with a generated terminal demo.*
+![Turin’s screenshot editor with the Frame panel open and an arrow pointing to a lakeside cabin](docs/images/viewfinder.webp)
 
 ## A short edit, then you're done
 
@@ -24,7 +22,7 @@ Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screen
 - **Mark up screenshots.** Arrows, boxes, text, numbered steps, highlighter, spotlight, redaction, cut-out bands, OCR, scrolling capture and pins, all from Omasnap.
 - **Take the file anywhere.** MP4 or GIF at your chosen size and frame rate. No account, upload or project library.
 
-The controls follow your Omarchy theme, live.
+Turin uses a light palette by default. Launch with `TURIN_THEME=dark` for dark controls or `TURIN_THEME=system` to follow your Omarchy or macOS colours. On Mac, quit Turin before changing the setting. The theme only affects the controls. The examples below show the Omarchy palette.
 
 ## Install
 
@@ -152,6 +150,8 @@ When you stop, a card with the first frame appears in the corner. It doesn't tak
 The card fades after 10 seconds unless you hover it, keep it or export. The recording itself is always kept in your Videos folder as `turin-<date>_<time>.mkv`.
 
 ### 4. Edit
+
+![Turin's video editor over a dimmed desktop: a terminal demo on a forest backdrop at 87% opacity, the transparency popover open and a zoom on the timeline](docs/images/studio.webp)
 
 The editor draws over your desktop like the screenshot editor; `W` moves it into a window and Turin remembers which you prefer. The toolbar holds undo and redo, the look (backdrop, frame, glass, camera), the tools (select, crop, zoom, cut), and export and close.
 

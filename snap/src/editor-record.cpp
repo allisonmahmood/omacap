@@ -115,9 +115,7 @@ void CaptureEditor::paintModeSwitch(QPainter &painter) {
   const QRectF panel = segments.constFirst().united(segments.constLast())
                            .adjusted(-2, -2, 2, 2);
   painter.save();
-  painter.setPen(QPen(theme.panelBorder.brush(panel), 1));
-  painter.setBrush(theme.surface);
-  painter.drawRoundedRect(panel, 10, 10);
+  drawChromePanel(painter, panel, theme, 10);
   painter.setFont(chromeFont(12, true));
   for (qsizetype index = 0; index < segments.size(); ++index) {
     const bool active = (index == 1) == recordMode_;
@@ -429,9 +427,7 @@ void CaptureEditor::paintRecordBar(QPainter &painter) {
   const ChromeTheme &theme = chromeTheme();
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(theme.panelBorder.brush(bar), 1));
-  painter.setBrush(theme.surface);
-  painter.drawRoundedRect(bar, 11, 11);
+  drawChromePanel(painter, bar, theme, 11);
   const QFont font = chromeFont(12, true);
   const QFontMetricsF metrics(font);
   painter.setFont(font);
@@ -439,17 +435,16 @@ void CaptureEditor::paintRecordBar(QPainter &painter) {
     const bool hovered = item.rect.contains(cursor_);
     const bool record = item.id == QStringLiteral("record");
     const bool open = item.id == recordMenu_;
-    painter.setPen(QPen((hovered || open ? theme.buttonHoverBorder
-                                         : theme.buttonBorder)
-                            .brush(item.rect),
-                        1));
-    painter.setBrush(record ? theme.accent
+    const auto &edge = record ? theme.buttonSelectedBorder
+                       : hovered || open ? theme.buttonHoverBorder : theme.buttonBorder;
+    painter.setPen(QPen(edge.brush(item.rect), theme.outline));
+    painter.setBrush(record ? theme.primary
                      : item.id == QStringLiteral("desktop") && item.on
                          ? theme.buttonSelected
                      : hovered || open ? theme.buttonHover
                                        : theme.button);
     painter.drawRoundedRect(item.rect, 8, 8);
-    const QColor text = record ? theme.accentText
+    const QColor text = record ? theme.primaryText
                         : item.on || item.id == QStringLiteral("close")
                             ? theme.buttonText
                             : chromeAlpha(theme.buttonText, 140);
@@ -484,9 +479,7 @@ void CaptureEditor::paintRecordBar(QPainter &painter) {
   if (!menu.isEmpty()) {
     const QRectF panel = menu.constFirst().rect.united(menu.constLast().rect)
                              .adjusted(-4, -4, 4, 4);
-    painter.setPen(QPen(theme.panelBorder.brush(panel), 1));
-    painter.setBrush(theme.surface);
-    painter.drawRoundedRect(panel, 9, 9);
+    drawChromePanel(painter, panel, theme, 9);
     painter.setFont(chromeFont(12));
     const QFontMetricsF rowMetrics(chromeFont(12));
     for (const RecordBarItem &item : menu) {

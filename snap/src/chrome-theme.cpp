@@ -288,7 +288,13 @@ QString omarchyCurrentDirectory() {
              : QDir::home().filePath(QStringLiteral(".config/omarchy/current"));
 }
 
+bool useSystemChrome() {
+  return qEnvironmentVariable("TURIN_THEME") == QStringLiteral("system");
+}
+
 QString chromeThemeDirectory() {
+  if (!useSystemChrome() && qEnvironmentVariableIsEmpty("OMACAP_THEME_ROOT"))
+    return {};
   return QDir(omarchyCurrentDirectory()).filePath(QStringLiteral("theme"));
 }
 
@@ -310,6 +316,9 @@ ChromeTheme loadChromeTheme(const QString &directory) {
       withAlpha(background,
                 alpha(values, QStringLiteral("popups.background-alpha"), 1.0));
   theme.foreground = foreground;
+  theme.onScrim = foreground;
+  theme.shadowOffset = 0;
+  theme.outline = 1;
   theme.canvasSurface = background;
   theme.canvasSurface.setAlpha(255);
   theme.scrim = theme.canvasSurface;
@@ -323,6 +332,8 @@ ChromeTheme loadChromeTheme(const QString &directory) {
   };
   theme.accentText =
       contrast(background) > contrast(foreground) ? background : foreground;
+  theme.primary = theme.accent;
+  theme.primaryText = theme.accentText;
   theme.buttonText =
       color(values, QStringLiteral("controls.normal-color"), foreground);
   theme.buttonHoverText =
@@ -338,6 +349,8 @@ ChromeTheme loadChromeTheme(const QString &directory) {
   theme.buttonSelected = controlFill(
       theme.surface, theme.buttonSelectedText,
       alpha(values, QStringLiteral("controls.selected-fill-alpha"), 0.18));
+  theme.tool = theme.buttonSelected;
+  theme.toolText = theme.buttonSelectedText;
   theme.buttonBorder = border(
       values, QStringLiteral("controls.normal-border"), {{theme.buttonText}},
       alpha(values, QStringLiteral("controls.normal-border-alpha"), 0.4));
@@ -378,6 +391,11 @@ ChromeTheme loadChromeTheme(const QString &directory) {
 ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
                                        QObject *parent)
     : QObject(parent), directory_(QDir::cleanPath(directory)) {
+  if (directory_.isEmpty()) {
+    theme_ = ChromeTheme{.dark = qEnvironmentVariable("TURIN_THEME") ==
+                                 QStringLiteral("dark")};
+    return;
+  }
   debounce_.setSingleShot(true);
   debounce_.setInterval(50);
   connect(&debounce_, &QTimer::timeout, this, &ChromeThemeWatcher::reload);
@@ -421,11 +439,7 @@ ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
       emit changed();
     }
   });
-  // No directory is no theme. As a path it would name the working
-  // directory: whatever colors.toml is there read and watched, and read
-  // again without end, since the empty parent never becomes a watch.
-  if (!directory_.isEmpty())
-    reload();
+  reload();
 }
 
 void ChromeThemeWatcher::reload() {

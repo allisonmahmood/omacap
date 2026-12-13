@@ -16,6 +16,7 @@
 #include <QMouseEvent>
 #include <QPointF>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QString>
 #include <QTemporaryDir>
 #include <Qt>
@@ -52,6 +53,26 @@ bool closeColor(const QColor &a, const QColor &b) {
 } // namespace
 
 bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
+  const auto previous = qgetenv("TURIN_THEME");
+  const auto restore = qScopeGuard([&] {
+    if (previous.isNull())
+      qunsetenv("TURIN_THEME");
+    else
+      qputenv("TURIN_THEME", previous);
+  });
+  // Built-in palettes must be ready on the first frame, before any file
+  // watcher or worker has had a chance to run.
+  qputenv("TURIN_THEME", "dark");
+  const ChromeThemeWatcher night{QString()};
+  qunsetenv("TURIN_THEME");
+  const ChromeThemeWatcher day{QString()};
+  if (day.theme().surface.lightness() <= day.theme().foreground.lightness() ||
+      night.theme().surface.lightness() >= night.theme().foreground.lightness() ||
+      day.theme().primary == day.theme().tool ||
+      night.theme().primary != day.theme().primary) {
+    error = QStringLiteral("Viewfinder lost its light/dark or action contrast");
+    return false;
+  }
   const QTemporaryDir root;
   if (!root.isValid()) {
     error = QStringLiteral("Could not create theme fixtures");
@@ -74,7 +95,8 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
   if (simple.surface != QColor("#203040") ||
       simple.foreground != QColor("#edf2f7") ||
       simple.accent != QColor("#20c0a0") ||
-      simple.accentText != simple.surface ||
+      simple.accentText != simple.surface || simple.primary != simple.accent ||
+      simple.tool != simple.buttonSelected ||
       simple.selectionBorder.colors != QVector<QColor>{simple.accent}) {
     error =
         QStringLiteral("A colors-only theme did not supply the chrome palette");

@@ -23,32 +23,46 @@ struct ChromeThemeBorder {
 // Explicit, usable defaults also cover missing or malformed theme data. These
 // are paint values only; Qt's platform theme and the chrome fonts stay pinned.
 struct ChromeTheme {
-  QColor surface{18, 18, 22};
-  QColor foreground{245, 245, 247};
-  QColor canvasSurface{36, 36, 36};
+  // Viewfinder. Only the controls use this palette, never the artwork.
+  static constexpr QRgb ink = 0xff15130f;
+  static constexpr QRgb paper = 0xfffffdf5;
+  static constexpr QRgb green = 0xff91dd5a;
+  static constexpr QRgb blue = 0xff1263e6;
+  bool dark = false;
+  QColor surface{dark ? 0xff292722 : paper};
+  QColor foreground{dark ? paper : ink};
+  QColor canvasSurface{dark ? 0xff1e1d19 : 0xffe6e3d6};
   QColor scrim{0, 0, 0};
-  QColor muted{169, 182, 203};
-  QColor accent{10, 132, 255};
-  QColor accentText{255, 255, 255};
-  QColor warning{255, 159, 10};
-  QColor button{34, 34, 40, 244};
-  QColor buttonHover{48, 48, 56, 248};
-  QColor buttonSelected{66, 66, 75, 250};
-  QColor buttonText{245, 245, 247};
-  QColor buttonHoverText{245, 245, 247};
-  QColor buttonSelectedText{245, 245, 247};
-  ChromeThemeBorder buttonBorder{{QColor(255, 255, 255, 26)}};
-  ChromeThemeBorder buttonHoverBorder{{QColor(255, 255, 255, 40)}};
-  ChromeThemeBorder buttonSelectedBorder{{QColor(255, 255, 255, 64)}};
-  ChromeThemeBorder activeBorder{{QColor(245, 245, 247, 210)}};
-  ChromeThemeBorder inactiveBorder{{QColor(245, 245, 247, 75)}};
-  ChromeThemeBorder selectionBorder{{QColor(10, 132, 255)}};
-  ChromeThemeBorder panelBorder{{QColor(255, 255, 255, 34)}};
-  QColor tooltipBackground{18, 18, 22};
-  QColor tooltipText{245, 245, 247};
-  QColor tooltipBorder{58, 58, 64};
-  QColor toastBackground{12, 12, 16, 205};
-  QColor toastText{240, 240, 245};
+  QColor onScrim{paper};
+  QColor muted{dark ? 0xffc7c3b6 : 0xff605d53};
+  QColor accent{dark ? 0xff93bfff : blue};
+  QColor accentText{dark ? ink : paper};
+  QColor primary{green};
+  QColor primaryText{ink};
+  QColor warning{dark ? 0xffffbf35 : 0xffa33712};
+  QColor button = surface;
+  QColor buttonHover{dark ? 0xff434039 : 0xffebe8db};
+  QColor buttonSelected{dark ? 0xff304566 : 0xffdce9ff};
+  QColor buttonText = foreground;
+  QColor buttonHoverText = foreground;
+  QColor buttonSelectedText = foreground;
+  QColor tool{blue};
+  QColor toolText{paper};
+  ChromeThemeBorder buttonBorder{{Qt::transparent}};
+  ChromeThemeBorder buttonHoverBorder{{Qt::transparent}};
+  ChromeThemeBorder buttonSelectedBorder{{QColor(ink)}};
+  ChromeThemeBorder activeBorder{{accent}};
+  ChromeThemeBorder inactiveBorder{{QColor(ink)}};
+  ChromeThemeBorder selectionBorder{{accent}};
+  ChromeThemeBorder panelBorder{{dark ? QColor(0xffaba697) : QColor(ink)}};
+  QColor shadow{ink};
+  int shadowOffset = 3;
+  int outline = 2;
+  QColor tooltipBackground = surface;
+  QColor tooltipText = foreground;
+  QColor tooltipBorder = panelBorder.colors.first();
+  QColor toastBackground = surface;
+  QColor toastText = foreground;
   [[nodiscard]] QString tooltipStyleSheet() const;
   [[nodiscard]] QString fileDialogStyleSheet() const;
   bool operator==(const ChromeTheme &) const = default;
@@ -59,7 +73,9 @@ struct ChromeTheme {
 /// `$OMACAP_THEME_ROOT` (tests point it at a fixture), else
 /// `$XDG_STATE_HOME/omarchy/current`, else `~/.config/omarchy/current`.
 [[nodiscard]] QString omarchyCurrentDirectory();
-/// Its `theme/`, where the chrome's colours come from.
+/// Follow a live desktop palette only when requested. An explicit Linux
+/// theme root also selects it, including in integration tests.
+[[nodiscard]] bool useSystemChrome();
 [[nodiscard]] QString chromeThemeDirectory();
 // Disk reads and parsing belong on a worker, never in a paint/input handler.
 [[nodiscard]] ChromeTheme loadChromeTheme(const QString &directory);

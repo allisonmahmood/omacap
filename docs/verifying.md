@@ -59,9 +59,9 @@ Match the change to its row and run the proof before calling it done. CI runs th
 2. Every Mach-O is arm64 only, built for the macOS platform and macOS 15.0 or earlier (`lipo`, `vtool`).
 3. `codesign --verify --deep --strict` passes.
 4. `--self-check` renders a styled screenshot offscreen through the bundle's Qt and fonts and checks the PNG it writes, in a clean environment and private state directories, while `DYLD_PRINT_LIBRARIES` shows nothing loaded from outside the bundle, `/System` and `/usr/lib`, each path judged as check 1 judges one (`/System/Volumes`, the data volume, is outside). The bundled offscreen plugin must be in that list: a hardened runtime silences dyld's printing, and an empty list proves nothing.
-5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`, and an `LSMinimumSystemVersion` of 15.0 or earlier.
+5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`, an `LSMinimumSystemVersion` of 15.0 or earlier and a bundled `Turin.icns` icon.
 
-The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
+The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `packaging/turin.svg`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
 
 ### Headless proof and live proof
 
