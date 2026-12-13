@@ -12,6 +12,8 @@
 #include <QVector>
 #include <QTransform>
 
+inline constexpr int kPinCornerMargin = 14;
+
 /// The frame a pin fills: the display's aspect at a fixed width, clamped
 /// so a tall pivot or an ultrawide still yields a pin rather than a line;
 /// 16:9 when the display cannot be asked.
