@@ -1,6 +1,6 @@
-# Publishing OmaCap for Omarchy
+# Turin distribution research for Omarchy
 
-Investigated 2026-09-25. The decision is to release on GitHub first and defer AUR. See [the release guide](releasing.md) for the implementation. The original proposal below is retained as research; it describes the repository as it was then. The build has since moved to CMake, and the Omasnap-derived capture side added `layer-shell-qt`, `libdeflate`, `wayland` and Tesseract to the dependencies. [The package recipe](../packaging/PKGBUILD.in) has the current list.
+This dated proposal uses Turin’s former name, OmaCap. Investigated 2026-09-25. The decision is to release on GitHub first and defer AUR. See [the release guide](releasing.md) for the implementation. The original proposal below is retained as research; it describes the repository as it was then. The build has since moved to CMake, and the Omasnap-derived capture side added `layer-shell-qt`, `libdeflate`, `wayland` and Tesseract to the dependencies. [The package recipe](../packaging/PKGBUILD.in) has the current list.
 
 AUR package pushes reopened in August, but new account registration remains closed according to [the latest maintainer response found](https://lists.archlinux.org/archives/list/aur-general%40lists.archlinux.org/thread/62O5WXJRV6VZESY7WBAFL7SZKJVTF6DW/). The maintainer does not currently have a confirmed AUR account, so AUR is not a first-release dependency.
 

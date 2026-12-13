@@ -1,7 +1,27 @@
 # How Turin fits together
 
-One `turin` binary runs one of two apps, chosen in `src/main.cpp` before any
-`QApplication` exists:
+Turin shares the picker, screenshot editor, annotations, image rendering and
+pins across platforms. CMake selects the [Hyprland](../snap/src/platform/hyprland/)
+or [macOS](../snap/src/platform/macos/) implementation at build time. The
+[vendoring notes](../snap/VENDORED.md) cover the changes from Omasnap.
+
+## macOS
+
+[`Turin.app`](../macos/app/app-host.mm) stays in the menu bar. The global
+shortcut, menu actions and requests forwarded from other launches all reach
+the same host. It checks capture permission and coordinates the picker,
+editor, previews and pins. ScreenCaptureKit supplies the pixels. Apple Vision
+handles text recognition. The Mac build has no scrolling capture or video
+process.
+
+The application keeps its existing bundle identifier and settings directory
+across the rename. See [Mac verification](verifying.md#on-a-mac) for signing,
+permission and on-device checks.
+
+## Omarchy
+
+On Linux, [`src/main.cpp`](../src/main.cpp) chooses which part of the `turin`
+binary to run before creating a `QApplication`.
 
 - **Capture and screenshots** (`snap/`, derived from [Omasnap](../snap/VENDORED.md)):
   the frozen-screen picker, the screenshot editor, previews and pins. Short-lived
@@ -10,7 +30,7 @@ One `turin` binary runs one of two apps, chosen in `src/main.cpp` before any
   after a recording, the video editor and exports. It holds the video lock and listens
   on the video socket (`src/video-owner.*`, `src/video-ipc.*`).
 
-## Command line
+## Omarchy command line
 
 | Command | Runs |
 | --- | --- |
@@ -238,6 +258,6 @@ palette under `theme/`, separate from the user’s `appearance/` directory.
 Both `system` and `custom` watch for palette changes. Keep these colours
 separate from `CaptureLook` and video edits, which determine export pixels.
 
-[`packaging/turin.svg`](../packaging/turin.svg) supplies the desktop icon. The Mac
+[`packaging/turin.svg`](../packaging/turin.svg) supplies the desktop icon and the T3 Code project icon through [`t3.json`](../t3.json). The Mac
 build generates the Finder icon and permission window artwork from it. The menu
 bar uses a monochrome template drawn in [`menu-bar.mm`](../macos/ui/menu-bar.mm).
