@@ -44,8 +44,8 @@ commit=$(sed -n 's/^Commit: //p' "$assets/BUILD-INFO.txt")
 changes=$(git status --porcelain)
 [[ -z $changes ]] || { echo "This checkout has changes; verify from a clean checkout of $commit." >&2; exit 1; }
 
-"$repo/scripts/verify-desktop.sh" "$assets/omacap-$version-1-x86_64.pkg.tar.zst"
-grep -q "^OmaCap $version " "$evidence"
+"$repo/scripts/verify-desktop.sh" "$assets/turin-$version-1-x86_64.pkg.tar.zst"
+grep -q "^Turin $version " "$evidence"
 
 if ! $publish; then
   echo "Verified, not published. Run again with --publish."

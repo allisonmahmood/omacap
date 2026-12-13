@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
-import OmaCap
+import Turin
 import "exports.js" as Exports
 
 // The card in the corner after a recording, as Omasnap's capture preview: the styled first
@@ -165,7 +165,7 @@ FocusScope {
 
         Text {
             Layout.fillWidth: true
-            text: backend.message !== "" ? backend.message : "OmaCap closed before it was exported."
+            text: backend.message !== "" ? backend.message : "Turin closed before it was exported."
             font: theme.font(11)
             color: theme.alpha(theme.foreground, 170)
             wrapMode: Text.Wrap

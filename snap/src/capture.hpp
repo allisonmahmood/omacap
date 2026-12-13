@@ -33,6 +33,9 @@ struct MonitorInfo {
   /// Hyprland's output transform, 0–7.
   int transform = 0;
   int workspaceId = 0;
+  /// macOS's CGDirectDisplayID, which tells twin monitors apart where their
+  /// names do not; 0 on Linux and for an image's monitor.
+  quint32 displayId = 0;
 };
 
 struct WindowTarget {
@@ -295,8 +298,16 @@ void describeFileCapture(CaptureData &capture, QImage image,
 [[nodiscard]] bool loadClipboardImage(QImage &image, QString &error);
 [[nodiscard]] bool copyPngFileToClipboard(const QString &path, QString &error);
 [[nodiscard]] bool copyImageToClipboard(const QImage &image, QString &error);
+/** Puts already-encoded PNG bytes on the clipboard, for a caller that has
+ *  more to check between the encode and the write. */
+[[nodiscard]] bool copyPngToClipboard(const QByteArray &png, QString &error);
+/** Copies and/or saves a capture without the editor. `cancelled`, asked
+ *  before each write (recents, clipboard, Screenshots) and after the encode
+ *  each one needs, stops the rest once it says yes, for a host whose request
+ *  was superseded meanwhile. */
 [[nodiscard]] bool quickOutput(QImage image, QuickOutputMode mode,
-                               QString &error, const QSize &logicalSize = {});
+                               QString &error, const QSize &logicalSize = {},
+                               const std::function<bool()> &cancelled = {});
 [[nodiscard]] bool copyTextToClipboard(const QString &text, QString &error);
 /** Paints one annotation. `arrowDisplayScale` affects only the on-screen tail
  *  legibility floor for Standard/Pointy arrows; exports use the default 1.0. */
@@ -359,7 +370,7 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
                              const QRectF &selection, const QSizeF &targetSize);
 /** Creates or repairs a private directory owned by the current user. */
 [[nodiscard]] bool ensurePrivateDirectory(const QString &path);
-/** OmaCap's private screenshot runtime directory, `omacapRuntimeDir()/snap`,
+/** Turin's private screenshot runtime directory, `turinRuntimeDir()/snap`,
  *  or empty on failure. */
 [[nodiscard]] QString secureRuntimeDirectory();
 /**
@@ -386,7 +397,7 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
                               QFileDevice::Permissions permissions = {});
 /**
  * Moves a finished export into the screenshots directory as
- * `omacap-<yyyy-MM-dd_HH-mm-ss>[-<appSlug>].png`. The date leads so the
+ * `turin-<yyyy-MM-dd_HH-mm-ss>[-<appSlug>].png`. The date leads so the
  * folder always sorts chronologically. The private snapshot becomes a file
  * for sharing, with the umask's permissions.
  */
@@ -397,6 +408,8 @@ QImage applyRedactionsScaled(QImage image, const QVector<Annotation> &redactions
  *  with the umask's permissions. */
 [[nodiscard]] QString copySnapshotToScreenshots(const QString &sourcePath,
                                                 QString &error);
+/** A private PNG path in the runtime directory that no other call in this
+ *  process returns. Keep it to overwrite one working file. */
 [[nodiscard]] QString temporarySnapshotPath();
 [[nodiscard]] QString pinnedSnapshotPath(int index);
 void prunePinnedSnapshots();
@@ -435,15 +448,18 @@ bool removeEditorHandoff(const QString &path, const QString &token);
 [[nodiscard]] bool saveTemporarySnapshot(const QImage &image, QString path,
                                          QString &error);
 [[nodiscard]] QString recognizeText(const QImage &image, QString &error);
-/** Builds the omarchy-notification-send argv: the summary "OmaCap" and the
- *  message as the body. With an image, the click command follows --exec as
- *  separate words (program, then file URL) and nothing else comes after it,
- *  since --exec consumes the rest of the line unparsed. */
+/** What a capture notification hands the desktop. Linux: the
+ *  omarchy-notification-send argv, the summary "Turin" and the message as
+ *  the body; with an image, the click command follows --exec as separate
+ *  words (program, then file URL) and nothing else comes after it, since
+ *  --exec consumes the rest of the line unparsed. macOS: the toast's message,
+ *  then the image a click opens. */
 [[nodiscard]] QStringList
 captureNotificationArguments(const QString &message,
                              const QString &imagePath = {});
-/** Notifies the desktop and lists the notification in OmaCap's notifications
- *  file, so a recording that starts soon after can take it down; while OmaCap
- *  records, logs the message instead. Never waits for either. */
+/** Tells the user: a desktop notification on Linux, a toast on macOS. Linux
+ *  also lists it in Turin's notifications file, so a recording that starts
+ *  soon after can take it down, and while Turin records logs the message
+ *  instead. Never waits. Any thread. */
 void sendCaptureNotification(const QString &message,
                              const QString &imagePath = {});

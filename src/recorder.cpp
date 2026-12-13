@@ -38,16 +38,16 @@ std::optional<QByteArray> hyprctl(const QStringList &args) {
 }
 
 // How long Omarchy's shell keeps a toast up that nobody hovers: five seconds, for the low
-// urgency OmaCap sends, plus its fade.
+// urgency Turin sends, plus its fade.
 constexpr qint64 toastLifetimeMs = 6000;
 
-// Takes down the notifications OmaCap processes have shown since the last recording (`shown`):
+// Takes down the notifications Turin processes have shown since the last recording (`shown`):
 // one sent just before the request may still be on screen, and must be gone before the first
 // kept frame. Returns within two seconds, with when the last may still show all the same.
 //
 // Omarchy's shell ignores CloseNotification and keeps a toast up for as long as it is hovered,
 // but `omarchy-shell notifications dismiss` takes down every toast whose summary holds the
-// needle at once, hovered or not, and every OmaCap notification's summary says "OmaCap". It
+// needle at once, hovered or not, and every Turin notification's summary says "Turin". It
 // answers `ok` or `none` (not with -q, which would hide the answer). Other daemons close each id
 // over D-Bus; where nothing answers the dismiss, the countdown also lasts until a toast the
 // daemon keeps would have expired, as Omarchy's shell keeps one nobody hovers.
@@ -55,7 +55,7 @@ QDeadlineTimer takeDownNotifications(const ShownNotifications &shown) {
     if (!shown.newest.isValid())
         return QDeadlineTimer(0);
     QProcess dismiss;
-    dismiss.start("omarchy-shell", {"notifications", "dismiss", "OmaCap"});
+    dismiss.start("omarchy-shell", {"notifications", "dismiss", "Turin"});
     QList<QDBusPendingCall> closing;
     for (const quint32 id : shown.ids) {
         QDBusMessage close = QDBusMessage::createMethodCall(
@@ -164,29 +164,29 @@ Recorder::~Recorder() {
 
 QString Recorder::start(const RecordRequest &next, const QString &path, bool synthetic) {
     if (m_state != State::Idle)
-        return "OmaCap is already recording.";
+        return "Turin is already recording.";
     // The chrome and the crop are placed for the monitor as the area was picked on it. The
     // worker records only while it stays that way, so one that changed since gets neither.
     QJsonObject display;
     if (!synthetic) {
         const auto monitors = hyprctl({"-j", "monitors"});
         if (!monitors)
-            return "OmaCap couldn't ask Hyprland about the displays.";
+            return "Turin couldn't ask Hyprland about the displays.";
         const auto current = requestedDisplay(next, *monitors);
         if (!current)
             return "The display changed; pick the area again.";
         display = *current;
     }
-    // First of all: while the marker lists this process, no other OmaCap surface shows.
+    // First of all: while the marker lists this process, no other Turin surface shows.
     if (const QString problem = publishMarker({QCoreApplication::applicationPid()});
         !problem.isEmpty())
-        return "OmaCap can't record: " + problem;
+        return "Turin can't record: " + problem;
     // Then no notification is shown any more, and those still on screen go before the countdown
     // ends. A sender that holds on to the list past its bound leaves them unknown.
     const auto shown = takeShownNotifications();
     if (!shown) {
         removeMarker();
-        return "OmaCap is busy showing a notification; try again.";
+        return "Turin is busy showing a notification; try again.";
     }
     // Synthetic recordings (tests) leave the desktop's notifications alone.
     toastsGone = synthetic ? QDeadlineTimer() : takeDownNotifications(*shown);
@@ -197,7 +197,7 @@ QString Recorder::start(const RecordRequest &next, const QString &path, bool syn
     recording = false;
     m_countdown = 3;
     setState(State::Countdown);
-    stopHint = "Run omacap --record again to stop";
+    stopHint = "Run turin --record again to stop";
     chrome = std::make_unique<RecordingChrome>(request, stopHint);
     connect(chrome.get(), &RecordingChrome::stopClicked, this, &Recorder::stop);
     connect(chrome.get(), &RecordingChrome::displayChanged, this, &Recorder::displayChanged);
@@ -205,7 +205,7 @@ QString Recorder::start(const RecordRequest &next, const QString &path, bool syn
         guard = std::make_unique<WindowGuard>(*chrome);
         lookUpHotkey();
     }
-    const QString script = omacapRuntimeDir() + "/capture.py";
+    const QString script = turinRuntimeDir() + "/capture.py";
     QFile::remove(script);
     QFile::copy(":/scripts/capture.py", script);
     const QRect crop = encodedArea(request);
@@ -244,7 +244,7 @@ QString Recorder::start(const RecordRequest &next, const QString &path, bool syn
     if (const qint64 pid = worker.processId(); pid > 0) {
         if (const QString problem = publishMarker({QCoreApplication::applicationPid(), pid});
             !problem.isEmpty()) {
-            error = "OmaCap can't record: " + problem;
+            error = "Turin can't record: " + problem;
             worker.kill();
         }
     }
@@ -274,7 +274,7 @@ void Recorder::displayChanged() {
         return;
     const qint64 noticed = monotonicNow();
     chrome->conceal();
-    error = "The display changed, so OmaCap stopped recording.";
+    error = "The display changed, so Turin stopped recording.";
     stopAt(noticed - changeNoticeNs);
 }
 
@@ -309,7 +309,7 @@ void Recorder::parseWorker() {
         } else if (event == "streaming" && m_state == State::Countdown) {
             if (hideWindows)
                 hideOtherWindows(*chrome);
-            // The countdown outlasts any OmaCap notification still on screen.
+            // The countdown outlasts any Turin notification still on screen.
             m_countdown = std::max<int>(m_countdown, (toastsGone.remainingTime() + 999) / 1000);
             chrome->showCountdown(m_countdown);
             countdownTimer.start();

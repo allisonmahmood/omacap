@@ -10,7 +10,7 @@
 class RecordingChrome;
 class WindowGuard;
 
-// Records one monitor area at a time, so that nothing OmaCap shows ends up in the file.
+// Records one monitor area at a time, so that nothing Turin shows ends up in the file.
 //
 // The worker (scripts/capture.py) records the monitor through the screen-cast portal and crops
 // it to the area before encoding. Its restore token is kept per monitor, so the portal's

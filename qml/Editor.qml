@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import OmaCap
+import Turin
 
 // The video editor, drawn the way Omasnap draws its editor: over the dimmed desktop (or
 // filling a window), a centred toolbar, small popovers for the look, the preview, a floating

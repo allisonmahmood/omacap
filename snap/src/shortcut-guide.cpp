@@ -1,6 +1,7 @@
 #include "shortcut-guide.hpp"
 #include "chrome-theme.hpp"
 #include "overlay-chrome.hpp"
+#include "platform-traits.hpp"
 
 #include <QColor>
 #include <QCursor>
@@ -53,8 +54,10 @@ void ShortcutGuide::setEntries(
   // than its rounded width, which cuts the longest rows short.
   const QFontMetricsF actions(chromeFont(13));
   for (const auto &entry : entries_) {
-    keyWidth_ = std::max(keyWidth_, keys.horizontalAdvance(entry.first) + 12);
-    actionWidth = std::max(actionWidth, actions.horizontalAdvance(entry.second));
+    keyWidth_ = std::max(
+        keyWidth_, keys.horizontalAdvance(platformKeyText(entry.first)) + 12);
+    actionWidth = std::max(
+        actionWidth, actions.horizontalAdvance(platformKeyText(entry.second)));
   }
   contentWidth_ = kPadding * 2 + keyWidth_ + kKeyGap +
                   static_cast<int>(std::ceil(actionWidth)) + 6;
@@ -115,23 +118,24 @@ void ShortcutGuide::paintEvent(QPaintEvent *) {
     const QFontMetrics actions(chromeFont(13));
     for (int row = 0; row < visibleRows_; ++row) {
       const auto &entry = entries_.at(firstRow_ + row);
+      const QString keyText = platformKeyText(entry.first);
       const int y = kPadding + row * kRowHeight;
-      const QRectF key(kPadding, y + 2, keys.horizontalAdvance(entry.first) + 12,
+      const QRectF key(kPadding, y + 2, keys.horizontalAdvance(keyText) + 12,
                         kRowHeight - 4);
       painter.setPen(Qt::NoPen);
       painter.setBrush(theme.button);
       painter.drawRoundedRect(key, 4, 4);
       painter.setFont(chromeMonoFont(12, true));
       painter.setPen(theme.buttonText);
-      painter.drawText(key, Qt::AlignCenter, entry.first);
+      painter.drawText(key, Qt::AlignCenter, keyText);
       painter.setFont(chromeFont(13));
       painter.setPen(theme.foreground);
       const QRect action(kPadding + keyWidth_ + kKeyGap, y,
                           width() - kPadding * 2 - keyWidth_ - kKeyGap - 6,
                           kRowHeight);
       painter.drawText(action, Qt::AlignLeft | Qt::AlignVCenter,
-                       actions.elidedText(entry.second, Qt::ElideRight,
-                                          action.width()));
+                       actions.elidedText(platformKeyText(entry.second),
+                                          Qt::ElideRight, action.width()));
     }
     if (visibleRows_ < entries_.size()) {
       const qreal track = visibleRows_ * kRowHeight;

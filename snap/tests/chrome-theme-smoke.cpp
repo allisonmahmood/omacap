@@ -32,10 +32,10 @@ bool writeFile(const QString &path, const QByteArray &text) {
          file.commit();
 }
 
-bool waitFor(const std::function<bool()> &ready) {
+bool waitFor(const std::function<bool()> &ready, int ms = 3000) {
   QElapsedTimer timer;
   timer.start();
-  while (!ready() && timer.elapsed() < 3000)
+  while (!ready() && timer.elapsed() < ms)
     QTest::qWait(10);
   return ready();
 }
@@ -124,6 +124,32 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
       !QFile::remove(shell)) {
     error = QStringLiteral("An invalid palette did not fall back safely");
     return false;
+  }
+
+  // No directory is no theme: the built-in colours, with nothing read,
+  // watched or retried. A watcher that took the empty path for the working
+  // directory would reload without end, Qt warning of the empty watch on
+  // every pass.
+  {
+    static int logged;
+    logged = 0;
+    const QtMessageHandler handler = qInstallMessageHandler(
+        [](QtMsgType, const QMessageLogContext &, const QString &) {
+          ++logged;
+        });
+    const QString elsewhere = QDir::currentPath();
+    QDir::setCurrent(themeDir);
+    const ChromeThemeWatcher none{QString()};
+    QTest::qWait(150);
+    QDir::setCurrent(elsewhere);
+    qInstallMessageHandler(handler);
+    if (logged != 0 || none.theme() != ChromeTheme()) {
+      error = QStringLiteral(
+                  "A theme watcher with no directory logged %1 message(s) "
+                  "instead of keeping the built-in colours untouched")
+                  .arg(logged);
+      return false;
+    }
   }
 
   // Main starts this loader once. UI paint calls only read its completed value.
@@ -292,6 +318,21 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
       !writeFile(colors, dark) ||
       !waitFor([&] { return chromeTheme() == simple; })) {
     error = QStringLiteral("Missing/recreated theme files did not recover");
+    return false;
+  }
+  // A theme directory that can no longer be trusted: the chrome is back on
+  // its built-in colours at once, and nothing written there reaches it.
+  const QString builtIn = ChromeTheme().tooltipStyleSheet() +
+                          ChromeTheme().fileDialogStyleSheet();
+  resetChromeTheme();
+  const bool reset =
+      chromeTheme() == ChromeTheme() && qApp->styleSheet() == builtIn;
+  if (!reset || !writeFile(colors, light) ||
+      waitFor([] { return chromeTheme() != ChromeTheme(); }, 400) ||
+      qApp->styleSheet() != builtIn) {
+    error = reset ? QStringLiteral("A reset theme still followed its directory")
+                  : QStringLiteral(
+                        "Resetting the theme left its palette on the chrome");
     return false;
   }
   editor.close();

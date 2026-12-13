@@ -17,7 +17,7 @@ fail() {
 if hyprctl version >/dev/null 2>&1; then
   pass "Hyprland answers ($(hyprctl version | sed -n 's/^Hyprland \([^ ]*\).*/\1/p'))"
 else
-  fail "Hyprland does not answer hyprctl" "OmaCap records on Hyprland only; check HYPRLAND_INSTANCE_SIGNATURE."
+  fail "Hyprland does not answer hyprctl" "Turin records on Hyprland only; check HYPRLAND_INSTANCE_SIGNATURE."
 fi
 
 # Other Hyprland instances are usually a test compositor someone forgot to stop.
@@ -62,18 +62,18 @@ if gst-inspect-1.0 --exists nvh264enc; then
 elif gst-inspect-1.0 --exists vp8enc; then
   pass "recordings use the software encoder (vp8enc)"
 else
-  fail "GStreamer has no encoder OmaCap uses" "Install gst-plugins-good for vp8enc."
+  fail "GStreamer has no encoder Turin uses" "Install gst-plugins-good for vp8enc."
 fi
 
 marker=${OMACAP_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/tmp}/omacap}/recording
 if [[ -e $marker ]]; then
-  fail "OmaCap is recording, or left its marker behind ($marker)" "Stop the recording first."
+  fail "Turin is recording, or left its marker behind ($marker)" "Stop the recording first."
 else
   pass "no recording is in progress"
 fi
 
 echo
 echo "Versions:"
-pacman -Q omacap hyprland xdg-desktop-portal-hyprland pipewire gst-plugin-pipewire gstreamer \
+pacman -Q turin hyprland xdg-desktop-portal-hyprland pipewire gst-plugin-pipewire gstreamer \
   gst-plugins-bad-libs qt6-base onnxruntime-cpu nvidia-utils 2>/dev/null | sed 's/^/  /'
 exit $failed

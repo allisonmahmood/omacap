@@ -191,18 +191,29 @@ QColor chromeAlpha(QColor color, int alpha) {
   return withAlpha(color, std::clamp(alpha, 0, 255) / 255.0);
 }
 
+namespace {
+/// Puts chromeTheme(), as it is now, on the application and its open windows.
+void applyChromeTheme() {
+  qApp->setStyleSheet(chromeTheme().tooltipStyleSheet() +
+                      chromeTheme().fileDialogStyleSheet());
+  for (QWidget *widget : QApplication::topLevelWidgets())
+    widget->update();
+}
+} // namespace
+
 void initializeChromeTheme(const QString &directory) {
   Q_ASSERT(!applicationTheme);
   applicationTheme = new ChromeThemeWatcher(directory, qApp);
-  const auto apply = [] {
-    qApp->setStyleSheet(chromeTheme().tooltipStyleSheet() +
-                       chromeTheme().fileDialogStyleSheet());
-    for (QWidget *widget : QApplication::topLevelWidgets())
-      widget->update();
-  };
   QObject::connect(applicationTheme.data(), &ChromeThemeWatcher::changed, qApp,
-                   apply);
-  apply();
+                   applyChromeTheme);
+  applyChromeTheme();
+}
+
+void resetChromeTheme() {
+  // Deleted here, not later: a load on its way back from a worker must not
+  // put the directory's palette on screen after this returns.
+  delete applicationTheme.data();
+  applyChromeTheme();
 }
 
 QBrush ChromeThemeBorder::brush(const QRectF &bounds) const {
@@ -410,7 +421,11 @@ ChromeThemeWatcher::ChromeThemeWatcher(const QString &directory,
       emit changed();
     }
   });
-  reload();
+  // No directory is no theme. As a path it would name the working
+  // directory: whatever colors.toml is there read and watched, and read
+  // again without end, since the empty parent never becomes a watch.
+  if (!directory_.isEmpty())
+    reload();
 }
 
 void ChromeThemeWatcher::reload() {

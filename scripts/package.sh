@@ -17,8 +17,8 @@ if [[ $(uname -m) != x86_64 ]]; then
   exit 1
 fi
 mkdir -p build/package dist
-archive="omacap-$version.tar.gz"
-git archive --format=tar --prefix="omacap-$version/" HEAD | gzip -n > "dist/$archive"
+archive="turin-$version.tar.gz"
+git archive --format=tar --prefix="turin-$version/" HEAD | gzip -n > "dist/$archive"
 checksum=$(sha256sum "dist/$archive")
 sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/${checksum%% *}/g" \
   packaging/PKGBUILD.in > dist/PKGBUILD

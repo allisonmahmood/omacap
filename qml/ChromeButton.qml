@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // Omasnap's 36 px toolbar button: rest, hover, selected and primary (accent) faces, a
 // Lucide icon or a colour dot, and an instant tooltip.

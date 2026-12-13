@@ -75,7 +75,7 @@ class ChromeSurface : public QWidget {
         winId();
         windowHandle()->setScreen(screen);
         auto *layer = LayerShellQt::Window::get(windowHandle());
-        layer->setScope("omacap-recording");
+        layer->setScope("turin-recording");
         layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop |
                                                         LayerShellQt::Window::AnchorLeft));

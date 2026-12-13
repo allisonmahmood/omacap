@@ -48,21 +48,21 @@ void configureCaptureCommandLine(QCommandLineParser &parser, bool beforeQt) {
       parser.addOption(option);
     }
   }
-  // `omacap --record` and videos never reach this parser (the top-level
+  // `turin --record` and videos never reach this parser (the top-level
   // main() sends them to the video process), but the help describes them.
   parser.setApplicationDescription(QStringLiteral(
       "Screenshots and screen recordings for Omarchy on Hyprland.\n"
       "\n"
-      "  omacap               Pick an area, a window or the monitor to "
+      "  turin                Pick an area, a window or the monitor to "
       "screenshot.\n"
-      "  omacap MODE          Start the picker in a mode: smart, region, "
+      "  turin MODE           Start the picker in a mode: smart, region, "
       "windows,\n"
       "                       fullscreen or scroll.\n"
-      "  omacap --record      Pick an area to record. Run it again to stop "
+      "  turin --record       Pick an area to record. Run it again to stop "
       "the\n"
       "                       recording.\n"
-      "  omacap IMAGE         Annotate an image in the screenshot editor.\n"
-      "  omacap VIDEO         Edit a video (.mp4, .mkv, .webm, .mov, .m4v, "
+      "  turin IMAGE          Annotate an image in the screenshot editor.\n"
+      "  turin VIDEO          Edit a video (.mp4, .mkv, .webm, .mov, .m4v, "
       ".avi, .gif).\n"
       "\n"
       "A screenshot is saved, copied to the clipboard and previewed for 10 "
@@ -73,7 +73,7 @@ void configureCaptureCommandLine(QCommandLineParser &parser, bool beforeQt) {
       "screenshot and\n"
       "record.\n"
       "\n"
-      "Running omacap while the picker is open closes it, so one key opens "
+      "Running turin while the picker is open closes it, so one key opens "
       "and closes\n"
       "it. --copy and --save close it the same way. An image, --file or "
       "--clipboard\n"
@@ -136,11 +136,16 @@ void configureCaptureCommandLine(QCommandLineParser &parser, bool beforeQt) {
                                      QStringLiteral("name"));
   handoffMonitor.setFlags(QCommandLineOption::HiddenFromHelp);
   parser.addOption(handoffMonitor);
+  // Which of twin monitors sharing that name (macOS); never sent on Linux.
+  QCommandLineOption handoffDisplay(QStringLiteral("handoff-display"), QString(),
+                                    QStringLiteral("id"));
+  handoffDisplay.setFlags(QCommandLineOption::HiddenFromHelp);
+  parser.addOption(handoffDisplay);
   QCommandLineOption handoffToken(QStringLiteral("handoff-token"), QString(),
                                   QStringLiteral("token"));
   handoffToken.setFlags(QCommandLineOption::HiddenFromHelp);
   parser.addOption(handoffToken);
-  // `omacap --record` opens the picker in record mode through this.
+  // `turin --record` opens the picker in record mode through this.
   QCommandLineOption recordPicker(QStringLiteral("record-picker"));
   recordPicker.setFlags(QCommandLineOption::HiddenFromHelp);
   parser.addOption(recordPicker);

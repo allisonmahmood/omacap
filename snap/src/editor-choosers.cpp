@@ -4,20 +4,19 @@
 #include "backdrop-assets.hpp"
 #include "capture.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "pin.hpp"
+#include "platform.hpp"
 #include "recent-snaps.hpp"
 #include "pin-file.hpp"
 
-#include <LayerShellQt/Window>
 #include <QColorDialog>
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QGuiApplication>
 #include <QObject>
-#include <QProcess>
 #include <QStandardPaths>
 #include <QPromise>
 #include <QString>
@@ -28,32 +27,10 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
-void prepareChooserWindow() {
-  // The overlay has no xdg-shell parent for its choosers. Without a rule,
-  // Hyprland tiles the independent dialog and rearranges the user's windows.
-  // Register before mapping, on a worker.
-  QProcess process;
-  process.start(QStringLiteral("hyprctl"),
-                {QStringLiteral("eval"),
-                 QStringLiteral("hl.window_rule({ name = \"omacap-chooser\", "
-                                "match = { class = \"^omacap$\", "
-                                "title = \"^(Save screenshot as|Choose a "
-                                "backdrop (image|colour))$\" }, "
-                                "float = true, center = true, opacity = 1 })")});
-  if (!process.waitForFinished(500)) {
-    process.kill();
-    process.waitForFinished(500);
-    qWarning("Could not configure the floating chooser window");
-  } else if (process.exitStatus() != QProcess::NormalExit ||
-             process.exitCode() != 0 ||
-             process.readAllStandardOutput().contains("error")) {
-    qWarning("Could not configure the floating chooser window");
-  }
-}
-/// Registers the floating rule, then opens the chooser: a chooser that maps
-/// before its rule exists tiles for a frame.
+/// Lets the platform prepare, then opens the chooser: on Hyprland, a chooser
+/// that maps before its floating rule exists tiles for a frame.
 void afterChooserRule(QObject *context, std::function<void()> open) {
-  if (QGuiApplication::platformName() != QStringLiteral("wayland")) {
+  if (!platformNeedsChooserPreparation()) {
     open();
     return;
   }
@@ -92,7 +69,12 @@ void CaptureEditor::openChooser(QDialog *dialog,
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   // The overlay is hidden until the chooser has finished closing.
   dialog->setAttribute(Qt::WA_QuitOnClose, false);
-  dialog->setWindowModality(Qt::ApplicationModal);
+  // open() makes the dialog window modal and, on macOS, a sheet unless it was
+  // window modal already. A windowed editor's chooser is a sheet on its
+  // window. The overlay's has no parent, and there a sheet is an ordinary
+  // window, which cannot take the keyboard while Turin is inactive; a dialog
+  // is a panel, which can (overlay-surface-macos.mm).
+  dialog->setWindowModality(windowedPresentation_ ? Qt::ApplicationModal : Qt::WindowModal);
   connect(this, &QObject::destroyed, dialog, &QObject::deleteLater);
   connect(dialog, &QDialog::finished, this,
           [this, dialog, request, done = std::move(done)](int result) {
@@ -109,9 +91,8 @@ void CaptureEditor::openChooser(QDialog *dialog,
         if (request != saveAsRequest_)
           return;
         if (!windowedPresentation_) {
-          if (layer_)
-            layer_->setKeyboardInteractivity(
-                LayerShellQt::Window::KeyboardInteractivityExclusive);
+          if (overlay_)
+            overlay_->setKeyboard(OverlaySurface::Keyboard::Exclusive);
           show();
         }
         raise();
@@ -123,9 +104,8 @@ void CaptureEditor::openChooser(QDialog *dialog,
     dialog->deleteLater();
   });
   if (!windowedPresentation_) {
-    if (layer_)
-      layer_->setKeyboardInteractivity(
-          LayerShellQt::Window::KeyboardInteractivityNone);
+    if (overlay_)
+      overlay_->setKeyboard(OverlaySurface::Keyboard::None);
     hide();
   }
   dialog->open();
@@ -148,9 +128,9 @@ void CaptureEditor::saveAs() {
     if (request == saveAsRequest_)
       showSaveAsDialog(suggested);
   });
-  const bool wayland = QGuiApplication::platformName() == QStringLiteral("wayland");
-  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_, wayland] {
-    if (wayland)
+  const bool prepare = platformNeedsChooserPreparation();
+  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_, prepare] {
+    if (prepare)
       prepareChooserWindow();
     const QString suggested = suggestedScreenshotPath(appSlug);
     return directory.isEmpty()
@@ -165,7 +145,7 @@ void CaptureEditor::showSaveAsDialog(const QString &suggested) {
   auto *dialog = new QFileDialog(windowedPresentation_ ? this : nullptr,
                                  QStringLiteral("Save screenshot as"), suggested,
                                  QStringLiteral("PNG image (*.png)"));
-  dialog->setObjectName(QStringLiteral("omacap-save-as"));
+  dialog->setObjectName(QStringLiteral("turin-save-as"));
   dialog->resize(760, 520);
   dialog->setOption(QFileDialog::DontUseNativeDialog);
   dialog->setAcceptMode(QFileDialog::AcceptSave);

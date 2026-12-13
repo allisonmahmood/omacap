@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's look for a screenshot (what stands behind it and
+/** @fileoverview Turin's look for a screenshot (what stands behind it and
  *  how it is framed) and the one layout every painter shares: the editor,
  *  flattened exports, and the canvas spotlights sample. */
 #pragma once
@@ -33,7 +33,7 @@ enum class CanvasBoundaryMode { Framed, Overflow, Image };
 /// The framed canvas's shape. Auto hugs the screenshot plus its padding; the
 /// others widen or heighten the canvas, never cropping the screenshot.
 enum class CanvasAspect { Auto, Wide, Standard, Square };
-/// How see-through the screenshot card is: Light is OmaCap's 96%, Custom
+/// How see-through the screenshot card is: Light is Turin's 96%, Custom
 /// uses `CaptureLook::opacity`.
 enum class Glass { Opaque, Light, Custom };
 
@@ -47,7 +47,7 @@ struct CaptureLook {
   QString wallpaper = {};
   QString image = {};
   /// Padding on every side and the card's corner radius, as shares of the
-  /// framed canvas's width (OmaCap's video look uses the same units).
+  /// framed canvas's width (Turin's video look uses the same units).
   qreal padding = 0.07;
   qreal corners = 0.015;
   /// Card shadow strength, 0 (none) to 1.
@@ -66,7 +66,7 @@ struct CaptureLook {
   bool operator==(const CaptureLook &) const = default;
 };
 
-/// OmaCap's shadow strength, also what Shift+B turns a shadow back on to.
+/// Turin's shadow strength, also what Shift+B turns a shadow back on to.
 inline constexpr qreal kDefaultLookShadow = 0.45;
 /// Mat kept beyond a layer that grows a Framed canvas, so it never ends flush
 /// against the edge.

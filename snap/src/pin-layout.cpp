@@ -1,5 +1,6 @@
 /** @fileoverview Implements pinned-window stacking and dispatch helpers. */
 #include "pin-layout.hpp"
+#include "platform-traits.hpp"
 
 #include <QJsonArray>
 #include <QImage>
@@ -360,16 +361,16 @@ QRectF pinControlRect(const QSize &frame, int index) {
 QString pinControlTip(int index, bool kept) {
   switch (index) {
   case 0:
-    return QStringLiteral("Close · X / Super+W / Esc / middle-click");
+    return platformKeyText(QStringLiteral("Close · X / Super+W / Esc / middle-click"));
   case 2:
-    return QStringLiteral("Copy saved file path · L / F");
+    return platformKeyText(QStringLiteral("Copy saved file path · L / F"));
   case 6:
-    return QStringLiteral("Show in folder · R");
+    return platformKeyText(QStringLiteral("Show in folder · R"));
   case 4:
     return QStringLiteral("Drag this image out");
   case 5:
-    return kept ? QStringLiteral("Unpin · T / Ctrl+P · fade after 10 seconds")
-                 : QStringLiteral("Keep on screen · T / Ctrl+P");
+    return platformKeyText(kept ? QStringLiteral("Unpin · T / Ctrl+P · fade after 10 seconds")
+                                : QStringLiteral("Keep on screen · T / Ctrl+P"));
   default:
     return {};
   }

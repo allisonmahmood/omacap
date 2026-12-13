@@ -1,10 +1,10 @@
 /** @fileoverview Screenshot destination and filename pattern from the user's
  *  INI config. */
 #include "output-config.hpp"
+#include "platform-traits.hpp"
 
 #include <QDir>
 #include <QSettings>
-#include <QStandardPaths>
 
 OutputConfig loadOutputConfig(const QString &filePath) {
   OutputConfig config;
@@ -51,7 +51,7 @@ QString formatScreenshotFilename(const QString &pattern, const QDateTime &when,
   if (name.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
     name.chop(4);
   if (name.isEmpty())
-    name = QStringLiteral("omacap-") +
+    name = QStringLiteral("turin-") +
            when.toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
   return name + QStringLiteral(".png");
 }
@@ -71,12 +71,12 @@ QString editorFloatRuleScript(bool floating) {
   // so a floating session's rule cannot leak into tiled use. The title
   // pattern skips the pins, whose titles have no space after the name.
   return floating ? QStringLiteral(
-                        "hl.window_rule({ name = \"omacap-editor-float\", "
-                        "match = { title = \"^omacap( .+)?$\" }, "
+                        "hl.window_rule({ name = \"turin-editor-float\", "
+                        "match = { title = \"^turin( .+)?$\" }, "
                         "float = true, center = true })")
                   : QStringLiteral(
-                        "hl.window_rule({ name = \"omacap-editor-float\", "
-                        "match = { title = \"^omacap( .+)?$\" }, "
+                        "hl.window_rule({ name = \"turin-editor-float\", "
+                        "match = { title = \"^turin( .+)?$\" }, "
                         "enabled = false })");
 }
 
@@ -97,6 +97,5 @@ bool loadEditorWindowBackdropOpaque(const QString &filePath) {
 }
 
 QString defaultConfigPath() {
-  return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
-         QStringLiteral("/omacap/omacap.conf");
+  return platformConfigRoot() + QStringLiteral("/omacap/omacap.conf");
 }

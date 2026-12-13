@@ -4,9 +4,9 @@
 
 class Theme;
 
-// QML items that paint Omasnap's chrome with Omasnap's own QPainter code, so OmaCap's video
+// QML items that paint Omasnap's chrome with Omasnap's own QPainter code, so Turin's video
 // UI matches it pixel for pixel: gradient theme borders and the toolbar icon set. Both repaint
-// only when a property or the theme changes. Registered in the `OmaCap` QML module by
+// only when a property or the theme changes. Registered in the `Turin` QML module by
 // registerChromeTypes(); they read the `theme` context property.
 
 // A rounded panel, button face or pill: `fill`, and a 1 px border in one of the theme's

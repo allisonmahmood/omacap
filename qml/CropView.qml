@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import OmaCap
+import Turin
 
 // Crops the recording on its full source, so reopening it can widen an earlier crop. Drag
 // the corners to resize or inside to move; nothing changes until Confirm crop.

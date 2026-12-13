@@ -6,6 +6,8 @@
 #include "chrome-theme.hpp"
 #include "icons.hpp"
 #include "overlay-chrome.hpp"
+#include "platform.hpp"
+#include "platform-traits.hpp"
 #include "video-ipc.h"
 
 #include <QCoreApplication>
@@ -13,7 +15,6 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QProcess>
 #include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -85,6 +86,8 @@ void CaptureEditor::waitForRecordDevices() {
 }
 
 QVector<QRectF> CaptureEditor::modeSwitchRects() const {
+  if (!kPlatformRecord)
+    return {};
   const QFontMetricsF metrics(chromeFont(12, true));
   const QStringList labels{QStringLiteral("Screenshot"), QStringLiteral("Record")};
   qreal total = 4.0;
@@ -105,6 +108,8 @@ QVector<QRectF> CaptureEditor::modeSwitchRects() const {
 }
 
 void CaptureEditor::paintModeSwitch(QPainter &painter) {
+  if (!kPlatformRecord)
+    return;
   const QVector<QRectF> segments = modeSwitchRects();
   const ChromeTheme &theme = chromeTheme();
   const QRectF panel = segments.constFirst().united(segments.constLast())
@@ -403,12 +408,11 @@ void CaptureEditor::startRecording() {
           if (!reply->value(QStringLiteral("ok")).toBool())
             error = reply->value(QStringLiteral("error"))
                         .toString(QStringLiteral("the recorder declined"));
-        } else if (!QProcess::startDetached(
-                       QCoreApplication::applicationFilePath(),
+        } else if (!launchTurin(
                        {QStringLiteral("--record-request"),
                         QString::fromUtf8(QJsonDocument(request.toJson())
                                               .toJson(QJsonDocument::Compact))})) {
-          error = QStringLiteral("could not start OmaCap's recorder");
+          error = QStringLiteral("could not start Turin's recorder");
         }
         if (!error.isEmpty())
           sendCaptureNotification(

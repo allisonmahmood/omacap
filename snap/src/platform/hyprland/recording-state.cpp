@@ -1,4 +1,4 @@
-/** @fileoverview Follows OmaCap's recording marker. */
+/** @fileoverview Follows Turin's recording marker. */
 #include "recording-state.hpp"
 
 #include "video-ipc.h"
@@ -63,7 +63,7 @@ void retire(QSocketNotifier *exit) {
 bool recordingInProgress() { return std::ranges::any_of(recordingMarkerPids(), alive); }
 
 RecordingWatcher::RecordingWatcher(QObject *parent) : QObject(parent) {
-  files_.addPath(omacapRuntimeDir());
+  files_.addPath(turinRuntimeDir());
   connect(&files_, &QFileSystemWatcher::directoryChanged, this,
           [this] { refresh(); });
   connect(&files_, &QFileSystemWatcher::fileChanged, this, [this] { refresh(); });

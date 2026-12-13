@@ -74,7 +74,7 @@ jobs:
         run: |
           for script in scripts/*.sh tests/*.sh; do bash -n "$script"; done
           python -m compileall -q scripts tests
-          desktop-file-validate packaging/omacap.desktop
+          desktop-file-validate packaging/turin.desktop
           mkdir -p tests/out
           chown -R builder:builder tests/out
           export XDG_RUNTIME_DIR="$(mktemp -d)"

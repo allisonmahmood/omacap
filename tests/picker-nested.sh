@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # The screenshot picker across monitors, in a nested Hyprland.
 #
-#   tests/picker-nested.sh STATE_DIR OMACAP_BINARY
+#   tests/picker-nested.sh STATE_DIR TURIN_BINARY
 #
 # STATE_DIR is one scripts/nested-hyprland.sh started. Two headless outputs are added beside
 # its own, away from the layout's origin and at different scales, and removed at the end.
 # The picker must open on the output under the pointer and stay there, move when the pointer
 # goes to the other one, and find a pointer that left before its overlay appeared. The first
-# two have broken without OmaCap changing: what Hyprland sends
+# two have broken without Turin changing: what Hyprland sends
 # an overlay about a pointer on another monitor, and what Qt reports for a pointer entering
 # one, are outside every other test.
 set -euo pipefail
 state=$(realpath -- "${1:?the nested Hyprland state directory}")
-omacap=$(realpath -- "${2:?an omacap binary}")
+turin=$(realpath -- "${2:?a turin binary}")
 unset LD_LIBRARY_PATH OMARCHY_SCREENSHOT_DIR
 instance=$(sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p' "$state/env")
 display=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$state/env")
@@ -52,7 +52,7 @@ pointer_to() {
   [[ $at == "$1, $2" ]] || { echo "The pointer is at $at, not $1, $2" >&2; exit 1; }
 }
 overlay_on() {
-  hyprctl layers -j | jq -r 'to_entries[] | select([.value.levels[][] | .namespace] | index("omacap")) | .key' | paste -sd,
+  hyprctl layers -j | jq -r 'to_entries[] | select([.value.levels[][] | .namespace] | index("turin")) | .key' | paste -sd,
 }
 
 # The picker's own hyprctl: the real one, which, armed, moves the pointer to PICKER-B once the
@@ -72,7 +72,7 @@ chmod +x "$run/bin/hyprctl"
 open_picker() {
   env PATH="$run/bin:$PATH" XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_STATE_HOME="$run/state" \
     XDG_CACHE_HOME="$run/cache" TMPDIR="$run/tmp" OMACAP_RUNTIME_DIR="$run/runtime" \
-    QT_QPA_PLATFORM=wayland "$omacap" >"$run/log" 2>&1 &
+    QT_QPA_PLATFORM=wayland "$turin" >"$run/log" 2>&1 &
   picker=$!
 }
 # Waits up to 3 s for the picker to be on the output $1.

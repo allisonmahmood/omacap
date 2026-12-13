@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // Omasnap's status pill: one line saying what is happening or what to do next. Narrower
 // than its text, the text is elided.

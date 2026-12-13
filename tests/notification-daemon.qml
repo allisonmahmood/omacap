@@ -73,6 +73,6 @@ ShellRoot {
         color: "#ff00ff"
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "omacap-test-notification"
+        WlrLayershell.namespace: "turin-test-notification"
     }
 }

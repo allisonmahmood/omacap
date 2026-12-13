@@ -5,7 +5,7 @@
 #include <QObject>
 
 // The live Omarchy theme, as Omasnap paints its chrome: the one source of colours and
-// fonts for OmaCap's video UI. QML reads it as the `theme` context property; painted
+// fonts for Turin's video UI. QML reads it as the `theme` context property; painted
 // chrome items (src/chrome-items.h) read the full ChromeTheme, gradient borders included.
 // $OMACAP_THEME_ROOT replaces ~/.local/state/omarchy/current, for tests.
 class Theme : public QObject {

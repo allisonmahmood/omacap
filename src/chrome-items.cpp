@@ -61,6 +61,6 @@ void ChromeIcon::paint(QPainter *painter) {
 }
 
 void registerChromeTypes() {
-    qmlRegisterType<ChromeBox>("OmaCap", 1, 0, "ChromeBox");
-    qmlRegisterType<ChromeIcon>("OmaCap", 1, 0, "ChromeIcon");
+    qmlRegisterType<ChromeBox>("Turin", 1, 0, "ChromeBox");
+    qmlRegisterType<ChromeIcon>("Turin", 1, 0, "ChromeIcon");
 }

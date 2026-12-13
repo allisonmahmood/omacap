@@ -13,13 +13,15 @@
 #include "eyedropper.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "palette-config.hpp"
+#include "platform.hpp"
+#include "platform-traits.hpp"
 #include "recent-snaps.hpp"
 #include "scroll-capture.hpp"
 #include "startup-timing.hpp"
 #include "text-band.hpp"
 
-#include <LayerShellQt/Window>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <QApplication>
@@ -43,7 +45,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPainterPathStroker>
-#include <QProcess>
 #include <QPromise>
 #include <QRandomGenerator>
 #include <QScreen>
@@ -293,7 +294,7 @@ qreal toolbarScale(qreal availableWidth, qreal rowWidth = kToolbarWidth) {
   return std::min<qreal>(
       1.0, std::max<qreal>(0.1, (availableWidth - sideMargins) / rowWidth));
 }
-/// Omasnap's row, without OmaCap's frame and glass buttons. The band above
+/// Omasnap's row, without Turin's frame and glass buttons. The band above
 /// the image is sized for it, so the canvas sits where Omasnap puts it and a
 /// narrow window only scales the wider row a little further down.
 constexpr qreal kOmasnapToolbarWidth = 840;
@@ -318,8 +319,9 @@ QString spotlightStatus(SpotlightShape shape, qreal magnification,
   const QString ring = border <= 0.0
                            ? QStringLiteral("no border")
                            : QStringLiteral("border %1").arg(qRound(border));
-  return QStringLiteral("Spotlight · %1 · %2 · %3 · S cycles shape · wheel "
-                        "zooms · Alt+wheel border")
+  return platformKeyText(
+             QStringLiteral("Spotlight · %1 · %2 · %3 · S cycles shape · wheel "
+                            "zooms · Alt+wheel border"))
       .arg(shapeName, zoom, ring);
 }
 
@@ -819,7 +821,7 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
     if (mode != CaptureMode::File)
       seedLook();
   }
-  setWindowTitle(QStringLiteral("omacap"));
+  setWindowTitle(QStringLiteral("turin"));
   setWindowFlags(Qt::Window | Qt::FramelessWindowHint |
                  Qt::WindowStaysOnTopHint);
   setAttribute(Qt::WA_TranslucentBackground);
@@ -827,12 +829,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
   setMouseTracking(true);
   shortcutGuide_ = new ShortcutGuide(this);
 
-  for (QScreen *screen : QGuiApplication::screens()) {
-    if (screen->name() == capture_.monitor.name) {
-      setGeometry(screen->geometry());
-      break;
-    }
-  }
+  if (QScreen *screen = platformScreenForMonitor(capture_.monitor))
+    setGeometry(screen->geometry());
   if (geometry().isEmpty())
     setGeometry(QGuiApplication::primaryScreen()->geometry());
   cursor_ = mapFromGlobal(QCursor::pos());
@@ -960,8 +958,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
             case CaptureMode::Window:
               windowMode_ = true;
               hoveredWindow_ = windowAt(cursor_);
-              setStatus(QStringLiteral(
-                  "Window mode · click or Super+Arrows then Enter"));
+              setStatus(platformKeyText(QStringLiteral(
+                  "Window mode · click or Super+Arrows then Enter")));
               break;
             case CaptureMode::Region:
               setStatus(QStringLiteral("Drag to select an area"));
@@ -1029,7 +1027,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
     if (!canFollowPointer())
       return;
     // Hyprland places that point on this monitor: it and Qt disagree.
-    if (job.capture.monitor.name == capture_.monitor.name) {
+    if (job.capture.monitor.name == capture_.monitor.name &&
+        job.capture.monitor.displayId == capture_.monitor.displayId) {
       unfollowable_.append(followScreen_);
       followPointer();
       return;
@@ -1099,8 +1098,8 @@ CaptureEditor::CaptureEditor(CaptureData capture, CaptureMode mode,
   } else if (mode == CaptureMode::Window) {
     windowMode_ = true;
     hoveredWindow_ = windowAt(cursor_);
-    setStatus(QStringLiteral(
-        "Window mode · click or Super+Arrows then Enter"));
+    setStatus(platformKeyText(
+        QStringLiteral("Window mode · click or Super+Arrows then Enter")));
   } else if (mode == CaptureMode::Scroll) {
     scrollMode_ = true;
     setStatus(QStringLiteral(
@@ -1183,7 +1182,7 @@ bool CaptureEditor::eventFilter(QObject *watched, QEvent *event) {
     auto *key = static_cast<QKeyEvent *>(event);
     if (key->matches(QKeySequence::SaveAs) ||
         (key->key() == Qt::Key_P && key->modifiers() == Qt::ControlModifier) ||
-        (key->key() == Qt::Key_W && key->modifiers() == Qt::MetaModifier)) {
+        (key->key() == Qt::Key_W && key->modifiers() == kPlatformWindowModifier)) {
       keyPressEvent(key);
       return true;
     }
@@ -1506,8 +1505,9 @@ QString CaptureEditor::highlighterStatus() const {
                           "sets off-text size %1 · H toggles Normal")
         .arg(qRound(annotationSize_));
   }
-  return QStringLiteral("Highlighter · Normal · freehand size %1 · wheel / "
-                        "Alt+wheel resizes · H toggles Snap")
+  return platformKeyText(
+             QStringLiteral("Highlighter · Normal · freehand size %1 · wheel / "
+                            "Alt+wheel resizes · H toggles Snap"))
       .arg(qRound(annotationSize_));
 }
 
@@ -1539,8 +1539,9 @@ QString CaptureEditor::toolStatus() const {
   const int size = qRound(annotationSize_);
   switch (tool_) {
   case Tool::Select:
-    return QStringLiteral("Select · drag moves layers · Ctrl+wheel zooms · "
-                          "outer handles crop");
+    return platformKeyText(
+        QStringLiteral("Select · drag moves layers · Ctrl+wheel zooms · "
+                       "outer handles crop"));
   case Tool::Spotlight: {
     const QString shape =
         spotlightShape_ == SpotlightShape::Ellipse ? QStringLiteral("ellipse")
@@ -1555,16 +1556,20 @@ QString CaptureEditor::toolStatus() const {
         spotlightBorder_ <= 0.0
             ? QStringLiteral("no border")
             : QStringLiteral("border %1").arg(qRound(spotlightBorder_));
-    return QStringLiteral("Spotlight · %1 · %2 · %3 · S cycles shape · wheel "
-                          "zooms · Alt+wheel border")
+    return platformKeyText(
+               QStringLiteral(
+                   "Spotlight · %1 · %2 · %3 · S cycles shape · wheel "
+                   "zooms · Alt+wheel border"))
         .arg(shape, zoom, ring);
   }
   case Tool::Redact:
     return QStringLiteral("Redact · %1 · D toggles style")
         .arg(redactionStyleName(redactionStyle_).toLower());
   case Tool::Text:
-    return QStringLiteral("Text · %1 · size %2 · Shift+T cycles font · click "
-                          "to type")
+    return platformKeyText(
+               QStringLiteral(
+                   "Text · %1 · size %2 · Shift+T cycles font · click "
+                   "to type"))
         .arg(annotationTextFontName(textFont_))
         .arg(QString::fromLatin1(
             kTextSizeNames.at(static_cast<std::size_t>(textSizeIndex_))));
@@ -1578,12 +1583,15 @@ QString CaptureEditor::toolStatus() const {
     return QStringLiteral("Eyedropper · click to take a color from the "
                           "capture");
   case Tool::Rectangle:
-    return QStringLiteral("Rectangle · size %1 · wheel resizes · Shift keeps "
-                          "it square")
+    return platformKeyText(
+               QStringLiteral(
+                   "Rectangle · size %1 · wheel resizes · Shift keeps "
+                   "it square"))
         .arg(size);
   case Tool::Ellipse:
-    return QStringLiteral("Ellipse · size %1 · wheel resizes · Shift keeps "
-                          "it circular")
+    return platformKeyText(
+               QStringLiteral("Ellipse · size %1 · wheel resizes · Shift keeps "
+                              "it circular"))
         .arg(size);
   case Tool::Cut:
     return cutInsertHint()
@@ -1592,14 +1600,16 @@ QString CaptureEditor::toolStatus() const {
   case Tool::Highlighter:
     return highlighterStatus();
   case Tool::Freehand:
-    return QStringLiteral("Pen · size %1 · smoothing %2/%3 · wheel size · "
-                          "Alt+wheel smoothing")
+    return platformKeyText(
+               QStringLiteral("Pen · size %1 · smoothing %2/%3 · wheel size · "
+                              "Alt+wheel smoothing"))
         .arg(size)
         .arg(freehandSmoothingLevel_)
         .arg(stroke::maximumSmoothingLevel);
   case Tool::Arrow:
-    return QStringLiteral("Arrow · %1 · A cycles style · size %2 · wheel "
-                          "resizes · Shift snaps 45° / centers bend")
+    return platformKeyText(
+               QStringLiteral("Arrow · %1 · A cycles style · size %2 · wheel "
+                              "resizes · Shift snaps 45° / centers bend"))
         .arg(arrowStyleName(arrowStyle_))
         .arg(size);
   case Tool::Line:
@@ -1608,7 +1618,8 @@ QString CaptureEditor::toolStatus() const {
   const QString name = tool_ == Tool::Line     ? QStringLiteral("Line")
                        : tool_ == Tool::Freehand ? QStringLiteral("Pen")
                                                  : QStringLiteral("Highlighter");
-  return QStringLiteral("%1 · size %2 · wheel resizes · Shift constrains")
+  return platformKeyText(
+             QStringLiteral("%1 · size %2 · wheel resizes · Shift constrains"))
       .arg(name)
       .arg(size);
 }
@@ -1796,7 +1807,8 @@ void CaptureEditor::duplicateSelectedAnnotation() {
     selectedAnnotation_ = annotations_.size() - 1;
     selectedAnnotations_ = {selectedAnnotation_};
   }
-  setStatus(QStringLiteral("Duplicated · Alt+D again offsets further"));
+  setStatus(platformKeyText(
+      QStringLiteral("Duplicated · Alt+D again offsets further")));
 }
 
 bool CaptureEditor::adjustSelectedAnnotationRing(int step) {
@@ -1813,8 +1825,9 @@ bool CaptureEditor::adjustSelectedAnnotationRing(int step) {
     annotation.cornerRadius =
         std::clamp(annotation.cornerRadius + step * kCornerRadiusStep, 0.0,
                    kMaximumCornerRadius);
-    setStatus(QStringLiteral("Rectangle · %1 · Alt+wheel adjusts")
-                  .arg(cornerName(annotation.cornerRadius)));
+    setStatus(
+        platformKeyText(QStringLiteral("Rectangle · %1 · Alt+wheel adjusts"))
+            .arg(cornerName(annotation.cornerRadius)));
     commitPatch({selectedAnnotation_});
     return true;
   }
@@ -1838,8 +1851,9 @@ bool CaptureEditor::adjustSelectedAnnotationRing(int step) {
   const int next = std::clamp(annotation.smoothingLevel + step,
                               stroke::minimumSmoothingLevel,
                               stroke::maximumSmoothingLevel);
-  setStatus(QStringLiteral("Pen smoothing %1/%2 · Alt+wheel adjusts · "
-                           "Ctrl+Z undoes")
+  setStatus(platformKeyText(
+                QStringLiteral("Pen smoothing %1/%2 · Alt+wheel adjusts · "
+                               "Ctrl+Z undoes"))
                 .arg(next)
                 .arg(stroke::maximumSmoothingLevel));
   if (next != annotation.smoothingLevel) {
@@ -1988,7 +2002,8 @@ void CaptureEditor::cycleTextFont() {
       annotations_.at(selectedAnnotation_).kind == Annotation::Kind::Text) {
     Annotation &text = annotations_[selectedAnnotation_];
     text.textFont = nextTextFont(text.textFont);
-    setStatus(QStringLiteral("Selected text: %1 · Shift+T cycles font")
+    setStatus(platformKeyText(
+                  QStringLiteral("Selected text: %1 · Shift+T cycles font"))
                   .arg(annotationTextFontName(text.textFont)));
     commitPatch({selectedAnnotation_});
     return;
@@ -1996,7 +2011,7 @@ void CaptureEditor::cycleTextFont() {
   textFont_ = nextTextFont(textFont_);
   selectedAnnotation_ = -1;
   tool_ = Tool::Text;
-  setStatus(QStringLiteral("Text: %1 · Shift+T cycles font")
+  setStatus(platformKeyText(QStringLiteral("Text: %1 · Shift+T cycles font"))
                 .arg(annotationTextFontName(textFont_)));
 }
 
@@ -2067,7 +2082,8 @@ void CaptureEditor::nudgeSelectedAnnotation(const QPointF &delta) {
   // immediately. The coalescing timer still keeps the whole key run in one
   // undo/snapshot operation.
   refreshCanvasRect();
-  setStatus(QStringLiteral("Nudged · arrows move 1 px · Shift 10 px"));
+  setStatus(platformKeyText(
+      QStringLiteral("Nudged · arrows move 1 px · Shift 10 px")));
   nudgePersistTimer_.start();
 }
 
@@ -3128,7 +3144,8 @@ void CaptureEditor::cycleCanvasBoundary(bool reverse) {
       break;
     }
   }
-  setStatus(QStringLiteral("Canvas: %1 · G cycles · Shift+G reverses")
+  setStatus(platformKeyText(
+                QStringLiteral("Canvas: %1 · G cycles · Shift+G reverses"))
                 .arg(canvasBoundaryName(next)));
   commitCanvasBoundary(next);
 }
@@ -3477,7 +3494,8 @@ void CaptureEditor::undoEdit() {
   --opIndex_;
   replayLog();
   scheduleSnapshot();
-  setStatus(QStringLiteral("Undo · Ctrl+Shift+Z or Ctrl+Y to redo"));
+  setStatus(
+      platformKeyText(QStringLiteral("Undo · Ctrl+Shift+Z or Ctrl+Y to redo")));
 }
 
 void CaptureEditor::redoEdit() {
@@ -3490,14 +3508,16 @@ void CaptureEditor::redoEdit() {
   ++opIndex_;
   replayLog();
   scheduleSnapshot();
-  setStatus(QStringLiteral("Redo · Ctrl+Z to undo"));
+  setStatus(platformKeyText(QStringLiteral("Redo · Ctrl+Z to undo")));
 }
 
 void CaptureEditor::scheduleSnapshot() {
   if (suppressSnapshots_ || capture_.source.isNull())
     return;
+  if (ownSnapshotPath_.isEmpty())
+    ownSnapshotPath_ = temporarySnapshotPath();
   if (snapshotPath_.isEmpty())
-    snapshotPath_ = temporarySnapshotPath();
+    snapshotPath_ = ownSnapshotPath_;
   if (snapshotBusy_) {
     snapshotDirty_ = true;
     return;
@@ -3575,8 +3595,11 @@ void CaptureEditor::handOffEditor(bool toWindow) {
   const QString program = QCoreApplication::applicationFilePath();
   const auto launcher = processLauncher_;
   const auto pinDocument = pinDocument_;
-  const QString monitor = windowedPresentation_ && screen()
-                              ? screen()->name() : capture_.monitor.name;
+  QScreen *shownOn = windowedPresentation_ ? screen() : nullptr;
+  const QString monitor = shownOn ? shownOn->name() : capture_.monitor.name;
+  // Twin monitors share a name on macOS; Linux's display is always 0, so
+  // its arguments never carry one.
+  const quint32 display = shownOn ? platformDisplayId(shownOn) : capture_.monitor.displayId;
   auto *watcher = new QFutureWatcher<QString>(this);
   connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, snapshotsSuppressed] {
     const QString error = watcher->result();
@@ -3591,7 +3614,7 @@ void CaptureEditor::handOffEditor(bool toWindow) {
       setStatus(error);
     }
   });
-  watcher->setFuture(QtConcurrent::run([source, log, program, toWindow, launcher, pendingSnapshot, monitor, pinDocument]() mutable {
+  watcher->setFuture(QtConcurrent::run([source, log, program, toWindow, launcher, pendingSnapshot, monitor, display, pinDocument]() mutable {
     // A replacement process waits only briefly for the instance lock.
     // Finish existing persistence here, without blocking the GUI, before it
     // can ask this process to exit. Coalesced autosaves are suppressed above.
@@ -3609,16 +3632,21 @@ void CaptureEditor::handOffEditor(bool toWindow) {
                                             : QStringLiteral("overlay"),
                                    QStringLiteral("--handoff-monitor"), monitor,
                                    QStringLiteral("--handoff-token"), token};
+      if (display != 0)
+        arguments << QStringLiteral("--handoff-display") << QString::number(display);
       if (pinDocument)
         arguments << QStringLiteral("--pin-document") << pinDocument->path();
+      // On macOS this returns once the replacement is ready to take over (the
+      // image loaded, the pin document held), so one that cannot open leaves
+      // this editor, and its edits, as they are.
       const bool launched = launcher ? launcher(program, arguments)
-                                    : QProcess::startDetached(program, arguments);
+                                    : launchTurin(arguments);
       if (launched) {
         if (pinDocument)
           pinDocument->preserveForEditor();
         return QString();
       }
-      error = QStringLiteral("Could not start OmaCap");
+      error = QStringLiteral("Could not start Turin");
     }
     QFile::remove(path);
     QFile::remove(operationLogPath(path));
@@ -3725,7 +3753,7 @@ void CaptureEditor::followPointer() {
     return;
   const QPoint at = pointerOnLayout();
   const QScreen *target = QGuiApplication::screenAt(at);
-  if (!target || target->name() == capture_.monitor.name ||
+  if (!target || target == platformScreenForMonitor(capture_.monitor) ||
       unfollowable_.contains(target->name()))
     return;
   following_ = true;
@@ -3740,11 +3768,7 @@ void CaptureEditor::followPointer() {
 }
 
 bool CaptureEditor::moveToCapture(CaptureData capture) {
-  QScreen *target = nullptr;
-  for (QScreen *screen : QGuiApplication::screens()) {
-    if (screen->name() == capture.monitor.name)
-      target = screen;
-  }
+  QScreen *target = platformScreenForMonitor(capture.monitor);
   if (!target)
     return false;
   const QPointF offset = QPointF(capture_.monitor.geometry.topLeft() -
@@ -3763,8 +3787,8 @@ bool CaptureEditor::moveToCapture(CaptureData capture) {
   if (shown)
     hide();
   setScreen(target);
-  if (layer_)
-    layer_->setScreen(target);
+  if (overlay_)
+    overlay_->setScreen(target);
   setGeometry(target->geometry());
   if (shown) {
     show();
@@ -3858,8 +3882,8 @@ void CaptureEditor::handleEscape() {
     if (smartMode_)
       setStatus({});
     else if (windowMode_)
-      setStatus(
-          QStringLiteral("Window mode · click or Super+Arrows then Enter"));
+      setStatus(platformKeyText(
+          QStringLiteral("Window mode · click or Super+Arrows then Enter")));
     else
       setStatus(QStringLiteral("Drag to select an area"));
     updatePointerCursor();
@@ -3903,6 +3927,30 @@ void CaptureEditor::cancelEditInteraction() {
   setFocus(Qt::OtherFocusReason);
   updatePointerCursor();
   update();
+}
+
+void CaptureEditor::dismiss() {
+  // An export, a handoff, a pin or a dismissal under way closes it itself.
+  if (saveAsActive_)
+    cancelSaveAs();
+  if (phase_ == Phase::Export || busy_)
+    return;
+  if (phase_ != Phase::Edit) {
+    close();
+    return;
+  }
+  endNudgeRun();
+  acceptText(true);
+  cancelEditInteraction();
+  dismissEditor();
+}
+
+bool CaptureEditor::workersIdle() const {
+  return !finishWatcher_.isRunning() && !followWatcher_.isRunning() &&
+         !pointerWatcher_.isRunning() && !pinWatcher_.isRunning() &&
+         dismissFuture_.isFinished() && recordHandoffFuture_.isFinished() &&
+         lookSaves_.isFinished() && saveAsFuture_.isFinished() &&
+         !snapshotWatcher_.isRunning();
 }
 
 void CaptureEditor::dismissEditor(bool remember) {
@@ -3969,9 +4017,10 @@ void CaptureEditor::chooseWindow(int index) {
   smartMode_ = false;
   windowMode_ = false;
   editedMode_ = CaptureMode::Window;
-  enterSelectedCapture(QStringLiteral(
-      "Window selected · Select moves layers · Ctrl+wheel zooms · outer handles "
-      "crop"));
+  enterSelectedCapture(
+      platformKeyText(QStringLiteral("Window selected · Select moves layers · "
+                                     "Ctrl+wheel zooms · outer handles "
+                                     "crop")));
 }
 
 void CaptureEditor::ensureTextEditor() {
@@ -4214,7 +4263,8 @@ void CaptureEditor::selectWindowInDirection(int key) {
   if (next < 0)
     return;
   hoveredWindow_ = next;
-  setStatus(QStringLiteral("%1 · Super+Arrows choose · Enter captures")
+  setStatus(platformKeyText(
+                QStringLiteral("%1 · Super+Arrows choose · Enter captures"))
                 .arg(capture_.windows.at(next).title));
 }
 
@@ -4687,7 +4737,7 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
   const Tool toolBefore = tool_;
   const QString statusBefore = status_;
   const bool dismiss = event->key() == Qt::Key_Escape ||
-      (event->key() == Qt::Key_W && event->modifiers() == Qt::MetaModifier);
+      (event->key() == Qt::Key_W && event->modifiers() == kPlatformWindowModifier);
   if (capturePending_) {
     if (dismiss)
       handleEscape();
@@ -4743,8 +4793,8 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
     handleEscape();
     return;
   }
-  if (phase_ == Phase::Select && !dragging_ && event->key() == Qt::Key_V &&
-      !event->modifiers()) {
+  if (kPlatformRecord && phase_ == Phase::Select && !dragging_ &&
+      event->key() == Qt::Key_V && !event->modifiers()) {
     setRecordMode(!recordMode_);
     return;
   }
@@ -4774,7 +4824,7 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
         event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
         event->key() == Qt::Key_Up || event->key() == Qt::Key_Down;
     if ((windowMode_ || smartMode_) && directionalKey &&
-        event->modifiers().testFlag(Qt::MetaModifier)) {
+        event->modifiers().testFlag(kPlatformWindowModifier)) {
       selectWindowInDirection(event->key());
       event->accept();
       update();
@@ -4802,16 +4852,18 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
                                 capture_.monitor.name, size());
           if (!region.isEmpty()) {
             commitRegion(QRectF(region),
-                         QStringLiteral("Last area restored · Select moves "
-                                        "layers · Ctrl+wheel zooms · outer handles "
-                                        "crop"));
+                         platformKeyText(QStringLiteral(
+                             "Last area restored · Select moves "
+                             "layers · Ctrl+wheel zooms · outer handles "
+                             "crop")));
             update();
           }
         }
       }
       return;
     }
-    if (event->key() == Qt::Key_S && !event->modifiers() && !recordMode_) {
+    if (kPlatformScrollCapture && event->key() == Qt::Key_S &&
+        !event->modifiers() && !recordMode_) {
       setScrollMode(!scrollMode_);
       return;
     }
@@ -4930,8 +4982,9 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
         : event->key() == Qt::Key_Up    ? QPointF(0, step)
                                         : QPointF(0, -step);
     panView(delta);
-    setStatus(QStringLiteral("Panning · arrows move, Shift jumps · middle-drag "
-                             "pans · Ctrl+0 fits"));
+    setStatus(platformKeyText(
+        QStringLiteral("Panning · arrows move, Shift jumps · middle-drag "
+                       "pans · Ctrl+0 fits")));
   } else if ((event->key() == Qt::Key_Delete ||
               event->key() == Qt::Key_Backspace) &&
              !selectedAnnotations_.isEmpty()) {
@@ -5048,9 +5101,10 @@ void CaptureEditor::keyPressEvent(QKeyEvent *event) {
     if (event->modifiers().testFlag(Qt::ShiftModifier)) {
       CaptureLook next = look_;
       next.shadow = look_.shadow > 0.0 ? 0.0 : kDefaultLookShadow;
-      commitLook(next, QStringLiteral("Shadow: %1 · Shift+B toggles")
-                           .arg(next.shadow > 0.0 ? QStringLiteral("on")
-                                                  : QStringLiteral("off")));
+      commitLook(next,
+                 platformKeyText(QStringLiteral("Shadow: %1 · Shift+B toggles"))
+                     .arg(next.shadow > 0.0 ? QStringLiteral("on")
+                                            : QStringLiteral("off")));
     } else
       cycleBackground();
   } else if (tool_ == Tool::Cut && event->key() == Qt::Key_Control) {
@@ -5106,7 +5160,7 @@ void CaptureEditor::keyReleaseEvent(QKeyEvent *event) {
 void CaptureEditor::showEvent(QShowEvent *event) {
   QWidget::showEvent(event);
   // The pointer may be gone before the overlay maps: no enter, and no leave.
-  if (layer_)
+  if (overlay_)
     pointerAway_.start();
 }
 
@@ -5156,7 +5210,7 @@ void CaptureEditor::leaveEvent(QEvent *event) {
   // from another overlay it may be on first, so pointerAway_ goes on asking.
   if (canFollowPointer())
     askPointer();
-  if (layer_ && isVisible())
+  if (overlay_ && isVisible())
     pointerAway_.start();
 }
 
@@ -6116,8 +6170,9 @@ void CaptureEditor::mousePressEvent(QMouseEvent *event) {
     tool_ = Tool::Text;
     const qreal localX = cursor_.x() - textSizePanelRect().left();
     textSizeIndex_ = std::clamp(static_cast<int>(localX / 34.0), 0, 2);
-    setStatus(QStringLiteral("%1 · size %2 · wheel changes size · Shift+T "
-                             "cycles font")
+    setStatus(platformKeyText(
+                  QStringLiteral("%1 · size %2 · wheel changes size · Shift+T "
+                                 "cycles font"))
                   .arg(annotationTextFontName(textFont_))
                   .arg(QString::fromLatin1(kTextSizeNames.at(
                       static_cast<std::size_t>(textSizeIndex_)))));
@@ -6237,10 +6292,12 @@ void CaptureEditor::mousePressEvent(QMouseEvent *event) {
       }
       interaction_ = Interaction::None;
       dragging_ = false;
-      setStatus(selectedAnnotations_.isEmpty()
-                    ? QStringLiteral("No layer selected")
-                    : QStringLiteral("%1 layers selected · Ctrl-click toggles")
-                          .arg(selectedAnnotations_.size()));
+      setStatus(
+          selectedAnnotations_.isEmpty()
+              ? QStringLiteral("No layer selected")
+              : platformKeyText(
+                    QStringLiteral("%1 layers selected · Ctrl-click toggles"))
+                    .arg(selectedAnnotations_.size()));
       updatePointerCursor();
       update();
       return;
@@ -6576,9 +6633,10 @@ void CaptureEditor::mouseReleaseEvent(QMouseEvent *event) {
     }
     cutDragActive_ = false;
     commitCut(liveCut_);
-    setStatus(liveCut_.insert
-                  ? QStringLiteral("Band inserted · Ctrl+Z to undo")
-                  : QStringLiteral("Cut applied · Ctrl+Z to undo"));
+    setStatus(
+        liveCut_.insert
+            ? platformKeyText(QStringLiteral("Band inserted · Ctrl+Z to undo"))
+            : platformKeyText(QStringLiteral("Cut applied · Ctrl+Z to undo")));
     updatePointerCursor();
     update();
     return;
@@ -6771,13 +6829,15 @@ void CaptureEditor::wheelEvent(QWheelEvent *event) {
   const bool overLayer = layerSelected && tool_ != Tool::Spotlight &&
                          !modifiers.testFlag(Qt::AltModifier);
   const auto showZoom = [&] {
-    setStatus(QStringLiteral("Zoom %1% · wheel scrolls · Ctrl+wheel zooms · "
-                             "arrows and middle-drag pan · Shift+wheel goes "
-                             "sideways · Ctrl+0 fits")
-                  .arg(qRound(viewZoom_ *
-                              (baseImageRect().width() /
-                               std::max<qreal>(layout_.canvas.width(), 1)) *
-                              100)));
+    setStatus(
+        platformKeyText(
+            QStringLiteral("Zoom %1% · wheel scrolls · Ctrl+wheel zooms · "
+                           "arrows and middle-drag pan · Shift+wheel goes "
+                           "sideways · Ctrl+0 fits"))
+            .arg(qRound(viewZoom_ *
+                        (baseImageRect().width() /
+                         std::max<qreal>(layout_.canvas.width(), 1)) *
+                        100)));
   };
   // One notch is one step; a touchpad's finer increments are a fraction of
   // one, so a swipe glides instead of leaping a quarter at a time.
@@ -6833,8 +6893,9 @@ void CaptureEditor::wheelEvent(QWheelEvent *event) {
     adjustSelectedAnnotation(step);
   } else if (tool_ == Tool::Text) {
     textSizeIndex_ = std::clamp(textSizeIndex_ + step, 0, 2);
-    setStatus(QStringLiteral("%1 · size %2 · wheel changes size · Shift+T "
-                             "cycles font")
+    setStatus(platformKeyText(
+                  QStringLiteral("%1 · size %2 · wheel changes size · Shift+T "
+                                 "cycles font"))
                   .arg(annotationTextFontName(textFont_))
                   .arg(QString::fromLatin1(kTextSizeNames.at(
                       static_cast<std::size_t>(textSizeIndex_)))));
@@ -6889,8 +6950,9 @@ void CaptureEditor::wheelEvent(QWheelEvent *event) {
     // Alt+wheel is the rectangle's secondary control: corner rounding.
     cornerRadius_ = std::clamp(cornerRadius_ + step * kCornerRadiusStep, 0.0,
                                kMaximumCornerRadius);
-    setStatus(QStringLiteral("Rectangle · %1 · Alt+wheel adjusts")
-                  .arg(cornerName(cornerRadius_)));
+    setStatus(
+        platformKeyText(QStringLiteral("Rectangle · %1 · Alt+wheel adjusts"))
+            .arg(cornerName(cornerRadius_)));
   } else if (tool_ == Tool::Arrow || tool_ == Tool::Line ||
              tool_ == Tool::Freehand || tool_ == Tool::Highlighter ||
              tool_ == Tool::Marker || tool_ == Tool::Rectangle ||
@@ -7139,7 +7201,7 @@ void CaptureEditor::startScrollCapture(const QRect &region) {
   windowMode_ = false;
   dragging_ = false;
   selection_ = {};
-  auto *panel = new ScrollCapturePanel(liveMonitor_, layer_, this);
+  auto *panel = new ScrollCapturePanel(liveMonitor_, overlay_, this);
   scrollPanel_ = panel;
   connect(panel, &ScrollCapturePanel::stitched, this,
           [this](const QImage &image) {
@@ -7193,9 +7255,10 @@ void CaptureEditor::adoptStitched(const QImage &image) {
                                   "need it elsewhere")
                        .arg(image.width())
                        .arg(image.height())
-                 : QStringLiteral("Scroll capture stitched · Select moves "
-                                  "layers · Ctrl+wheel zooms · outer handles "
-                                  "crop"));
+                 : platformKeyText(QStringLiteral(
+                       "Scroll capture stitched · Select moves "
+                       "layers · Ctrl+wheel zooms · outer handles "
+                       "crop")));
 }
 
 void CaptureEditor::adoptImage(QImage image, OperationLog log, CaptureMode kind,
@@ -7221,6 +7284,7 @@ void CaptureEditor::adoptImage(QImage image, OperationLog log, CaptureMode kind,
   const MonitorInfo live = liveMonitor_;
   describeFileCapture(capture_, std::move(image), log);
   capture_.monitor.name = live.name;
+  capture_.monitor.displayId = live.displayId;
   liveMonitor_ = live;
   pristineSource_ = capture_.source;
   pristineLogicalSize_ = capture_.previewSize;
@@ -7310,8 +7374,8 @@ void CaptureEditor::returnToSelect() {
 }
 
 QRectF CaptureEditor::scrollPillRect() const {
-  if (phase_ != Phase::Edit || !hasLiveScreen() || dragging_ ||
-      capturePending_ || busy_)
+  if (!kPlatformScrollCapture || phase_ != Phase::Edit || !hasLiveScreen() ||
+      dragging_ || capturePending_ || busy_)
     return {};
   const QRectF image = editImageRect();
   if (image.isEmpty())
@@ -7621,14 +7685,15 @@ QVector<QPair<QString, QString>> CaptureEditor::captureHotkeyEntries() const {
         {QStringLiteral("Click"), QStringLiteral("Window / full screen")},
         {QStringLiteral("Drag"), QStringLiteral("Area")},
         {QStringLiteral("R"), QStringLiteral("Last region")},
-        {QStringLiteral("S"), QStringLiteral("Scrolling region")},
         {QStringLiteral("Esc"), QStringLiteral("Close")}};
   else
     hotkeys = {{QStringLiteral("Drag"), QStringLiteral("Area")},
                {QStringLiteral("Ctrl+A"), QStringLiteral("Fullscreen")},
                {QStringLiteral("R"), QStringLiteral("Last region")},
-               {QStringLiteral("S"), QStringLiteral("Scrolling region")},
                {QStringLiteral("Esc"), QStringLiteral("Close")}};
+  if (kPlatformScrollCapture)
+    hotkeys.insert(hotkeys.size() - 1,
+                   {QStringLiteral("S"), QStringLiteral("Scrolling region")});
   if (!scrollMode_ && !windowMode_)
     hotkeys.insert(hotkeys.size() - 1,
                    {QStringLiteral("Tab"),
@@ -7638,8 +7703,9 @@ QVector<QPair<QString, QString>> CaptureEditor::captureHotkeyEntries() const {
                   quickOutputMode_ == QuickOutputMode::None
                       ? QStringLiteral("Annotate after capture: on")
                       : QStringLiteral("Annotate after capture: off")});
-  hotkeys.insert(hotkeys.size() - 1,
-                 {QStringLiteral("V"), QStringLiteral("Record instead")});
+  if (kPlatformRecord)
+    hotkeys.insert(hotkeys.size() - 1,
+                   {QStringLiteral("V"), QStringLiteral("Record instead")});
   return hotkeys;
 }
 

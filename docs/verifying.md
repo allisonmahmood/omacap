@@ -1,6 +1,6 @@
-# Verifying OmaCap
+# Verifying Turin
 
-Passing tests are not proof that OmaCap records. 0.2.0 shipped with every check green and could not record on a machine with an NVIDIA encoder, because no test ran that encoder. A change is proven when the build that ships has done the thing, on the path a user takes, and left evidence.
+Passing tests are not proof that Turin records. 0.2.0 shipped with every check green and could not record on a machine with an NVIDIA encoder, because no test ran that encoder. A change is proven when the build that ships has done the thing, on the path a user takes, and left evidence.
 
 ## Three levels of proof
 
@@ -10,7 +10,7 @@ Passing tests are not proof that OmaCap records. 0.2.0 shipped with every check 
 | CI | every PR, every night, every release | The same on Omarchy stable and on current Arch, then the package installed in a fresh container: the editor opens and the exporter renders a blurred camera | The same; it runs in containers |
 | Desktop | `./scripts/verify-desktop.sh PACKAGE_OR_BINARY` | A recording through the real portal with the encoder this machine records with, display changes mid-recording, the screenshot picker opening on and following the pointer across monitors, exports through this session's display | Your real camera and microphone, the picker on your own session |
 
-The nightly run exists because OmaCap breaks without changing: a dependency update did it twice in one week. When it fails it opens an issue.
+The nightly run exists because Turin breaks without changing: a dependency update did it twice in one week. When it fails it opens an issue.
 
 `scripts/doctor.sh` checks the desktop first. Run it when a recording or export fails for no visible reason; its messages name causes the app's own errors don't.
 
@@ -25,14 +25,16 @@ Match the change to its row and run the proof before calling it done. CI runs th
 | `packaging/`, `CMakeLists.txt`, a new dependency | CI's fresh-container install. A dependency missing from `PKGBUILD.in` only shows there. |
 | `snap/`, the picker, the screenshot editor | `build/snap/omasnap-smoke`. Desktop if the picker's pointer, monitor or layer-surface handling changed: `tests/picker-nested.sh` runs it on two monitors in the nested Hyprland. The picker on a real session is checked by hand. |
 | `qml/`, the video editor | Tests: the preview is compared with the export. |
+| `macos/`, `snap/src/platform/macos/` | On a Mac: `scripts/macos/build.sh`, which runs `turin-mac-tests` offscreen and out of `~/Library`. Shared `snap/` changes need this too. Live proof if the menu bar, the overlay or capture changed; see [On a Mac](#on-a-mac). |
+| `scripts/macos/`, what `Turin.app` links or bundles | On a Mac: `scripts/macos/package.sh`, which fails unless `verify-bundle.sh` passes on the bundle it makes. The macOS workflow runs it too. |
 | A release | `./scripts/verify-release.sh --publish VERSION`, see [Releasing](releasing.md). Never publish a draft that hasn't passed it. |
 
 ## The proof bar
 
-- **Run what ships.** Verify the package from CI or `./scripts/package.sh`, or `build/omacap`; say which in the evidence.
+- **Run what ships.** Verify the package from CI or `./scripts/package.sh`, or `build/turin`; say which in the evidence.
 - **A stand-in counts only behind the boundary it replaces.** Synthetic sources replace the portal and the devices, nothing after them: the encoder, the hold and the muxer in a test are the ones a recording uses. When a path is chosen at runtime (the encoder is), the tests run every choice, and a software stand-in covers the ones CI has no hardware for.
 - **Check that the trigger happened.** Hyprland answers `ok`, or exits 0 with `unknown request`, to requests it didn't carry out. A test that changes the display asserts the answer, or it proves nothing.
-- **Show the result, not the launch.** Evidence is a file with the expected frames, a decoded recording with no OmaCap pixel in it, `VERIFICATION.txt`. "It opened" is not evidence.
+- **Show the result, not the launch.** Evidence is a file with the expected frames, a decoded recording with no Turin pixel in it, `VERIFICATION.txt`. "It opened" is not evidence.
 - **Name what you could not reach**, and why, in the same message as the result.
 
 ## Working on a desktop someone is using
@@ -40,6 +42,43 @@ Match the change to its row and run the proof before calling it done. CI runs th
 - Record and drive overlays in the nested Hyprland (`scripts/nested-hyprland.sh`, `scripts/nested-portal.sh`), never on the live session. `verify-desktop.sh` does this for you and stops the nested compositor when it ends.
 - After stopping it, `hyprctl instances` lists one instance. A leftover one keeps rendering on a hidden workspace.
 - The camera and microphone are the user's. Turn them on only when asked.
+
+## On a Mac
+
+`Turin.app` is the screenshot side alone, for Apple silicon on macOS 15 or later. It builds against official Qt for macOS (aqtinstall), never Homebrew's: Homebrew Qt links Homebrew's ICU and glib, which no other Mac has, and `build.sh` refuses it.
+
+| Run | Proves |
+| --- | --- |
+| `scripts/macos/build.sh` | `Turin.app` and `turin-mac-tests` build into `build-macos/` for arm64 and macOS 15, and the tests pass (`ctest` fails if it finds none). Qt comes from `$OMACAP_QT_DIR`, `$CMAKE_PREFIX_PATH`, or the newest `~/omacap-deps/Qt/*/macos`. |
+| `scripts/macos/package.sh` | The same, then `dist/Turin.app`: Qt deployed, unused plugins (TLS, network information, SQL) removed, the Cocoa platform plugin present, thinned to arm64, signed inside-out, passed through `verify-bundle.sh`. Then the disk image, made in scratch space and mounted to check its copy keeps the signature; only then does it move to `dist/Turin-VERSION-arm64.dmg` with its `.sha256`. Prints both sizes and the image's SHA-256. `--no-build` packages the existing build. |
+| `scripts/macos/verify-bundle.sh APP` | The five checks below, on any `Turin.app`. Exits 1 if one fails. |
+
+`verify-bundle.sh` checks that:
+
+1. Every library and rpath in every Mach-O resolves inside the bundle or to `/System` and `/usr/lib`, so nothing comes from Homebrew, `/usr/local`, a home directory or a build. Each path is resolved from the Mach-O that declares it and its `..` normalized first, so `@loader_path/../../..` or `/usr/lib/../local` cannot climb out. `Contents/PlugIns/platforms/libqcocoa.dylib` must be there too: Qt opens it by name, so no load command shows it missing.
+2. Every Mach-O is arm64 only, built for the macOS platform and macOS 15.0 or earlier (`lipo`, `vtool`).
+3. `codesign --verify --deep --strict` passes.
+4. `--self-check` renders a styled screenshot offscreen through the bundle's Qt and fonts and checks the PNG it writes, in a clean environment and private state directories, while `DYLD_PRINT_LIBRARIES` shows nothing loaded from outside the bundle, `/System` and `/usr/lib`, each path judged as check 1 judges one (`/System/Volumes`, the data volume, is outside). The bundled offscreen plugin must be in that list: a hardened runtime silences dyld's printing, and an empty list proves nothing.
+5. `Info.plist` names `dev.omacap.OmaCap`, with `LSUIElement`, and an `LSMinimumSystemVersion` of 15.0 or earlier.
+
+The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.sh` on a `macos-15` runner for pull requests that touch `macos/`, `snap/`, the IPC headers `snap/` shares with Linux (`src/record-request.*`, `src/video-ipc.h`), `scripts/macos/` or CMake, and uploads the image. It signs ad hoc.
+
+### Headless proof and live proof
+
+Everything above runs headless, on the offscreen platform plugin: it proves the bundle loads only itself and the system, and renders. It cannot see what needs the window server and a person: the menu bar item, the overlay and editor on the Cocoa plugin, ScreenCaptureKit, and the Screen Recording permission (TCC). A Mac reached over SSH, or a CI runner, cannot give that proof, because TCC asks someone at the screen. For a change that touches those, someone at the Mac:
+
+1. Opens the image, drags Turin to Applications, and opens it from there.
+2. Grants Screen Recording in System Settings, Privacy & Security, then quits and reopens Turin.
+3. Takes a region screenshot from the menu bar, annotates it, copies it and saves it, and opens the saved file.
+
+### Signing and moving the app
+
+- macOS remembers Screen Recording by the app's designated requirement. Signed with a certificate, that is the certificate, which every build shares, so the grant survives rebuilds. Signed ad hoc, it is the build's hash, so every rebuild is a new app to TCC and has to be granted again.
+- `package.sh` signs with `$OMACAP_CODESIGN_IDENTITY`; else with a self-signed "OmaCap Local Signing" identity (Keychain Access, Certificate Assistant, Create a Certificate, type Code Signing) if a keychain has one; else ad hoc, with a warning. `$OMACAP_SIGN_KEYCHAIN` names a keychain outside the search list. Unlock it in each SSH session first, or `codesign` fails with `errSecInternalComponent`.
+- Local signing uses no hardened runtime: the signature verifies and the designated requirement holds without it. A Developer ID build for other people's Macs needs the hardened runtime and notarization, which `package.sh` does not do yet.
+- The disk image keeps the frameworks' symlinks and the signature. To zip the app instead, use `ditto -c -k --keepParent Turin.app Turin.zip`: `ditto` keeps the symlinks and extended attributes, and `--keepParent` puts the `Turin.app` directory itself in the archive, not only its contents. A plain `zip` without `-y` follows the symlinks and breaks the signature.
+- A self-signed or ad-hoc app that arrives by browser download or AirDrop is quarantined, and Gatekeeper refuses to open it. On your own Mac, run `xattr -dr com.apple.quarantine /Applications/Turin.app` or choose Open Anyway in Privacy & Security. Only Developer ID and notarization open it without that elsewhere.
+- macOS's `/bin/bash` is 3.2. `scripts/macos/` runs on it: no `mapfile`, no associative arrays, and no `"${array[@]}"` of an empty array under `set -u`.
 
 ## Gotchas no config confesses
 

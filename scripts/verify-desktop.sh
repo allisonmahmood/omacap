@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Proves that a build of OmaCap records and exports on this Omarchy desktop.
+# Proves that a build of Turin records and exports on this Omarchy desktop.
 #
-#   scripts/verify-desktop.sh PACKAGE.pkg.tar.zst | OMACAP_BINARY
+#   scripts/verify-desktop.sh PACKAGE.pkg.tar.zst | TURIN_BINARY
 #
 # CI tests in containers: no Hyprland, no screen-cast portal, no hardware encoder, and
-# whatever the mirrors held that day. This runs the build where OmaCap is used, on this
+# whatever the mirrors held that day. This runs the build where Turin is used, on this
 # machine's packages, and covers what a container can't: a recording through the real portal
 # with the encoder recordings use here, the screenshot picker across monitors, and exports
 # through this session's display.
@@ -15,7 +15,7 @@
 # VERIFICATION.txt.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-build=$(realpath -- "${1:?a package or an omacap binary}")
+build=$(realpath -- "${1:?a package or a turin binary}")
 # An agent's shell can carry library paths (an AppImage's) that break system binaries.
 unset LD_LIBRARY_PATH
 
@@ -42,12 +42,12 @@ run() { "$@" 2>&1 | tee -a "$report"; }
 if [[ $build == *.pkg.tar.zst ]]; then
   mkdir "$work/package"
   bsdtar -xf "$build" -C "$work/package"
-  omacap=$work/package/usr/bin/omacap
+  turin=$work/package/usr/bin/turin
 else
-  omacap=$build
+  turin=$build
 fi
 {
-  echo "OmaCap $("$omacap" --version) ($(basename "$build")), verified $(date -u +%Y-%m-%dT%H:%MZ)"
+  echo "Turin $("$turin" --version) ($(basename "$build")), verified $(date -u +%Y-%m-%dT%H:%MZ)"
   echo "Source: $(git -C "$repo" rev-parse HEAD)$(git -C "$repo" diff --quiet HEAD || echo ', with uncommitted changes')"
   echo "Kernel $(uname -r); GPU: $(lspci 2>/dev/null | grep -E 'VGA|3D' | sed 's/.*: //' | paste -sd ';')"
 } | tee "$report"
@@ -68,7 +68,7 @@ terminal=$(command -v foot alacritty kitty ghostty | head -1)
 HYPRLAND_INSTANCE_SIGNATURE=$instance hyprctl dispatch \
   "hl.dsp.exec_cmd(\"$terminal -e sh -c 'while :; do date +%N; sleep 0.05; done'\")" >/dev/null
 sleep 2
-record() { run timeout 180 /usr/bin/python "$repo/tests/record-nested.py" "$state" --omacap "$omacap" "$@"; }
+record() { run timeout 180 /usr/bin/python "$repo/tests/record-nested.py" "$state" --turin "$turin" "$@"; }
 record
 # Each of these ends a recording by itself; the file must hold nothing from after it.
 for interrupt in scale mode transform kill-owner; do
@@ -76,11 +76,11 @@ for interrupt in scale mode transform kill-owner; do
 done
 
 step "The screenshot picker across monitors, in the nested Hyprland"
-run "$repo/tests/picker-nested.sh" "$state" "$omacap"
+run "$repo/tests/picker-nested.sh" "$state" "$turin"
 
 step "Exporting through this session's display"
-run "$repo/tests/packaged-export.sh" "$omacap" "$work/export" mp4
-run "$repo/tests/packaged-export.sh" "$omacap" "$work/export" gif
+run "$repo/tests/packaged-export.sh" "$turin" "$work/export" mp4
+run "$repo/tests/packaged-export.sh" "$turin" "$work/export" gif
 
 step "Result"
 echo "PASS: this build records and exports on this desktop." | tee -a "$report"

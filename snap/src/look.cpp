@@ -1,4 +1,4 @@
-/** @fileoverview OmaCap's screenshot look: layout maths and the painter for
+/** @fileoverview Turin's screenshot look: layout maths and the painter for
  *  everything under the annotation layers. */
 #include "look.hpp"
 
@@ -69,7 +69,7 @@ qreal aspectRatio(CanvasAspect aspect) {
 }
 
 // Padding is a share of the canvas width on every side, and a fixed aspect
-// fits the card inside the padded canvas, as OmaCap's video composition does.
+// fits the card inside the padded canvas, as Turin's video composition does.
 // The card keeps its own size; the canvas grows around it.
 Frame lookFrame(const QSizeF &source, const CaptureLook &look) {
   const QRectF card(QPointF(), source);

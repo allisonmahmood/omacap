@@ -59,14 +59,14 @@ void handle(Backend &backend, const QJsonObject &command, const VideoOwnerServer
             !problem.isEmpty())
             return reply(result(problem));
         backend.confirmReplace([&backend, request = *request, reply](bool yes) {
-            reply(result(yes ? backend.startRecording(request) : "OmaCap is busy."));
+            reply(result(yes ? backend.startRecording(request) : "Turin is busy."));
         });
     } else if (cmd == "open") {
         const QString path = QFileInfo(command["path"].toString()).absoluteFilePath();
         backend.confirmReplace([&backend, path, reply](bool yes) {
             if (yes)
                 backend.loadFile(path);
-            reply(result(yes ? "" : "OmaCap is busy."));
+            reply(result(yes ? "" : "Turin is busy."));
         });
     } else {
         reply(result("Unknown command: " + cmd));
@@ -77,11 +77,11 @@ void handle(Backend &backend, const QJsonObject &command, const VideoOwnerServer
 // As Omasnap does, says what went wrong when nothing is open to say it.
 void notifyError(const QString &message) {
     std::fprintf(stderr, "%s\n", qPrintable(message));
-    // The summary is "OmaCap", by which a recording takes it down; the body is markup.
-    sendNotification({"--app-name", "omacap", "-t", "4500", "OmaCap", message.toHtmlEscaped()});
+    // The summary is "Turin", by which a recording takes it down; the body is markup.
+    sendNotification({"--app-name", "turin", "-t", "4500", "Turin", message.toHtmlEscaped()});
 }
 
-VideoOwner::VideoOwner() : lock(omacapRuntimeDir() + "/video.lock") {}
+VideoOwner::VideoOwner() : lock(turinRuntimeDir() + "/video.lock") {}
 
 bool VideoOwner::acquire() {
     if (!lock.tryLock(100))
@@ -92,7 +92,7 @@ bool VideoOwner::acquire() {
 }
 
 // Only the lock holder writes the marker, so one found now outlived its owner. Its worker may
-// still be finishing, and OmaCap stays hidden until it has.
+// still be finishing, and Turin stays hidden until it has.
 void VideoOwner::clearStaleMarker() {
     const QList<qint64> pids = recordingMarkerPids();
     if (pids.contains(QCoreApplication::applicationPid()))
@@ -138,7 +138,7 @@ void VideoOwner::handleQuitSignals() {
 bool VideoOwner::attach(Backend &backend) {
     this->backend = &backend;
     if (!server.listen())
-        qWarning("OmaCap cannot accept commands: %s", qPrintable(server.errorString()));
+        qWarning("Turin cannot accept commands: %s", qPrintable(server.errorString()));
     connect(&server, &VideoOwnerServer::command, &backend,
             [this, &backend](const QJsonObject &command, const VideoOwnerServer::Reply &reply) {
                 if (closing)
@@ -149,9 +149,9 @@ bool VideoOwner::attach(Backend &backend) {
                         cmd == "record"
                             ? "start another recording"
                             : "open " + QFileInfo(command["path"].toString()).fileName();
-                    notify("OmaCap was recording, so it didn't " + what + ".");
+                    notify("Turin was recording, so it didn't " + what + ".");
                     return reply({{"ok", false},
-                                  {"error", "OmaCap is recording, so it can't " + what + "."},
+                                  {"error", "Turin is recording, so it can't " + what + "."},
                                   {"deferred", true}});
                 }
                 handle(backend, command, reply);
@@ -175,7 +175,7 @@ bool VideoOwner::attach(Backend &backend) {
     if (args.contains("--record-request")) {
         const auto request = RecordRequest::fromJson(requestArgument(args));
         const QString error = request ? backend.startRecording(*request)
-                                      : "OmaCap was given an invalid recording request.";
+                                      : "Turin was given an invalid recording request.";
         if (!error.isEmpty())
             backend.fail(error);
         return true;

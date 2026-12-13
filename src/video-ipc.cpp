@@ -34,8 +34,8 @@ bool lockNotificationIds(QFile &file, int timeoutMs) {
 }
 } // namespace
 
-QString omacapRuntimeDir() {
-    // OMACAP_RUNTIME_DIR isolates test runs from a running OmaCap.
+QString turinRuntimeDir() {
+    // OMACAP_RUNTIME_DIR isolates test runs from a running Turin.
     const QString override = qEnvironmentVariable("OMACAP_RUNTIME_DIR");
     const QString dir = !override.isEmpty()
                             ? override
@@ -47,9 +47,9 @@ QString omacapRuntimeDir() {
     return dir;
 }
 
-QString videoOwnerSocketPath() { return omacapRuntimeDir() + "/video.sock"; }
+QString videoOwnerSocketPath() { return turinRuntimeDir() + "/video.sock"; }
 
-QString recordingMarkerPath() { return omacapRuntimeDir() + "/recording"; }
+QString recordingMarkerPath() { return turinRuntimeDir() + "/recording"; }
 
 QList<qint64> recordingMarkerPids() {
     QFile marker(recordingMarkerPath());
@@ -64,7 +64,7 @@ QList<qint64> recordingMarkerPids() {
     return pids;
 }
 
-QString notificationIdsPath() { return omacapRuntimeDir() + "/notifications"; }
+QString notificationIdsPath() { return turinRuntimeDir() + "/notifications"; }
 
 bool sendNotification(const QStringList &args) {
     // Under the lock, a recording that starts now either has its marker seen here, or finds

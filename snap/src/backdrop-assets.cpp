@@ -2,7 +2,7 @@
 #include "backdrop-assets.hpp"
 
 #include "capture.hpp"
-#include "chrome-theme.hpp"
+#include "platform-traits.hpp"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -12,12 +12,10 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 namespace {
 QString assetsDirectory() {
-  const QString state =
-      QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+  const QString state = platformStateRoot();
   if (state.isEmpty())
     return {};
   const QString root = QDir(state).filePath(QStringLiteral("omacap/backdrops"));
@@ -25,11 +23,6 @@ QString assetsDirectory() {
 }
 
 } // namespace
-
-QString currentWallpaperPath() {
-  return QFileInfo(QDir(omarchyCurrentDirectory()).filePath(QStringLiteral("background")))
-      .canonicalFilePath();
-}
 
 QString importBackdropAsset(const QString &file, QString &error) {
   QFile input(file);
@@ -59,7 +52,7 @@ QString importBackdropAsset(const QString &file, QString &error) {
   buffer.setData(bytes);
   buffer.open(QIODevice::ReadOnly);
   if (!QImageReader(&buffer).canRead()) {
-    error = QStringLiteral("%1 is not an image OmaCap can read")
+    error = QStringLiteral("%1 is not an image Turin can read")
                 .arg(QFileInfo(file).fileName());
     return {};
   }

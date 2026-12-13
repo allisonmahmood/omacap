@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   schedule:
     # Every night, against whatever Arch and Omarchy stable ship by then: a dependency update
-    # that breaks OmaCap shows up here, not in a release or on someone's desktop.
+    # that breaks Turin shows up here, not in a release or on someone's desktop.
     - cron: "17 4 * * *"
 
 permissions:
@@ -57,7 +57,7 @@ jobs:
       - name: Open or update the issue
         run: |
           title="Nightly CI is failing"
-          body="The nightly run failed on \`main\` with no change to OmaCap, so a dependency moved: $RUN_URL"
+          body="The nightly run failed on \`main\` with no change to Turin, so a dependency moved: $RUN_URL"
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [[ -n $number ]]; then
             gh issue comment "$number" --body "$body"

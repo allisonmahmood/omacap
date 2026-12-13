@@ -125,9 +125,11 @@ QString recordHotkey(const QByteArray &bindsJson) {
     for (const auto &value : QJsonDocument::fromJson(bindsJson).array()) {
         const QJsonObject bind = value.toObject();
         const QString description = bind["description"].toString();
+        const QString command = bind["arg"].toString();
         const bool runs = bind["dispatcher"].toString() == "exec" &&
-                          bind["arg"].toString().contains("omacap --record");
-        const bool named = description.contains("omacap", Qt::CaseInsensitive) &&
+                          (command.contains("turin --record") || command.contains("omacap --record"));
+        const bool named = (description.contains("turin", Qt::CaseInsensitive) ||
+                            description.contains("omacap", Qt::CaseInsensitive)) &&
                            description.contains("record", Qt::CaseInsensitive);
         if (!(runs || named) || !bind["submap"].toString().isEmpty())
             continue;

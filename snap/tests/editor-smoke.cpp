@@ -1,4 +1,3 @@
-#include <LayerShellQt/Window>
 #include <QCommandLineParser>
 #include <QPromise>
 /** @fileoverview Exercises capture editor behavior without a live compositor.
@@ -9,6 +8,7 @@
 #include "scroll-focus-smoke.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
+#include "overlay-surface.hpp"
 #include "cli-path.hpp"
 #include "clipboard-smoke.hpp"
 #include "png-smoke.hpp"
@@ -88,7 +88,7 @@ namespace {
  * The current output is a memory-only composite until an explicit save/copy.
  */
 template <typename Editor>
-QImage flushedSnapshot(Editor &editor, const QString &) {
+QImage flushedSnapshot(Editor &editor) {
   return editor.renderCurrentOutput();
 }
 /** Cached select-phase painting preserves bright and dimmed capture pixels. */
@@ -3155,17 +3155,39 @@ bool runQuickOutputChecks(QString &error) {
   const QByteArray previousDir = qgetenv("OMACAP_SCREENSHOT_DIR");
   qputenv("OMACAP_SCREENSHOT_DIR", directory.path().toUtf8());
   outputError.clear();
+  // Each request stages its own file and removes it when done.
+  const auto staged = [] {
+    return QDir(secureRuntimeDirectory())
+        .entryList({QStringLiteral("snapshot-*.png")}, QDir::Files);
+  };
+  const QStringList stagedBefore = staged();
   const bool saved = quickOutput(image, QuickOutputMode::Save, outputError, QSize(16, 12));
   const QStringList files =
       QDir(directory.path()).entryList({QStringLiteral("*.png")}, QDir::Files);
+  // Cancelled while the recents entry encodes: asked once before it, then
+  // under the shelf lock, so neither the shelf nor Screenshots gains a file.
+  const QStringList shelf = QDir(recentSnapsDirectory()).entryList(QDir::Files);
+  int asked = 0;
+  QString cancelError;
+  const bool cancelledSaved =
+      quickOutput(image, QuickOutputMode::Save, cancelError, QSize(16, 12),
+                  [&asked] { return ++asked > 1; });
+  const bool cancelLeftNothing =
+      !cancelledSaved && cancelError == QStringLiteral("The capture was cancelled") &&
+      QDir(recentSnapsDirectory()).entryList(QDir::Files) == shelf &&
+      QDir(directory.path()).entryList({QStringLiteral("*.png")}, QDir::Files) == files;
   if (previousDir.isEmpty())
     qunsetenv("OMACAP_SCREENSHOT_DIR");
   else
     qputenv("OMACAP_SCREENSHOT_DIR", previousDir);
   if (!saved || !outputError.isEmpty() || files.size() != 1 ||
       QImage(QDir(directory.path()).filePath(files.constFirst())).isNull() ||
-      QFile::exists(temporarySnapshotPath())) {
+      staged() != stagedBefore) {
     error = QStringLiteral("quickOutput did not save exactly one PNG");
+    return false;
+  }
+  if (!cancelLeftNothing) {
+    error = QStringLiteral("A cancelled quickOutput still published: %1").arg(cancelError);
     return false;
   }
   const auto recents = listRecentSnaps(false);
@@ -3247,7 +3269,7 @@ bool runScreenshotFilenameChecks(QString &error) {
       {"{app}_{date}", "", "2026-08-23.png"},
       {"shot {date}.png", "", "shot 2026-08-23.png"},
       {"../{date}", "", "2026-08-23.png"},
-      {"", "", "omacap-2026-08-23_14-05-09.png"},
+      {"", "", "turin-2026-08-23_14-05-09.png"},
   };
   for (const auto &[pattern, app, expected] : patternCases) {
     const QString actual = formatScreenshotFilename(
@@ -3295,7 +3317,7 @@ bool runScreenshotFilenameChecks(QString &error) {
     const OutputConfig defaults = loadOutputConfig(
         QDir(directory.path()).filePath(QStringLiteral("missing.conf")));
     if (!defaults.autosave || !defaults.directory.isEmpty() ||
-        defaults.filename != QStringLiteral("omacap-{date}_{time}-{app}")) {
+        defaults.filename != QStringLiteral("turin-{date}_{time}-{app}")) {
       error = QStringLiteral("loadOutputConfig changed defaults for a missing file");
       return false;
     }
@@ -3326,7 +3348,7 @@ bool runScreenshotFilenameChecks(QString &error) {
       source, moveError, appFilenameSlug(QStringLiteral("firefox")));
   const QString name = QFileInfo(saved).fileName();
   static const QRegularExpression pattern(QStringLiteral(
-      "^omacap-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-firefox\\.png$"));
+      "^turin-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-firefox\\.png$"));
   if (saved.isEmpty() || !moveError.isEmpty() || !pattern.match(name).hasMatch()) {
     error = QStringLiteral("Saved filename did not match <date>-<app>: %1 %2")
                 .arg(name, moveError);
@@ -3338,7 +3360,7 @@ bool runScreenshotFilenameChecks(QString &error) {
 /**
  * Crash recovery: the original source plus op-log JSON must reach disk while
  * editing, save still writes one flattened PNG, and quit removes the working
- * document.
+ * document, only its own when another editor is alive in the process.
  */
 bool runCrashSnapshotChecks(const CaptureData &capture, QString &error) {
   QTemporaryDir directory;
@@ -3350,16 +3372,15 @@ bool runCrashSnapshotChecks(const CaptureData &capture, QString &error) {
   qputenv("OMACAP_SCREENSHOT_DIR", directory.path().toUtf8());
   const auto restoreDir = qScopeGuard(
       [&previousDir] { qputenv("OMACAP_SCREENSHOT_DIR", previousDir); });
-  const QString snapshotPath = temporarySnapshotPath();
-  QFile::remove(snapshotPath);
-  const auto settleUntilWritten = [&snapshotPath] {
+  // An editor's working document, once its first edit is written.
+  const auto settleUntilWritten = [](const CaptureEditor &editor) {
     QElapsedTimer settle;
     settle.start();
-    while (!QFile::exists(snapshotPath) && settle.elapsed() < 5000) {
+    while (!QFile::exists(editor.workingSourcePath()) && settle.elapsed() < 5000) {
       QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
       QThread::msleep(2);
     }
-    return QFile::exists(snapshotPath);
+    return QFile::exists(editor.workingSourcePath());
   };
   const auto annotate = [](CaptureEditor &editor) {
     QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier,
@@ -3381,11 +3402,12 @@ bool runCrashSnapshotChecks(const CaptureData &capture, QString &error) {
     editor.resize(800, 600);
     editor.show();
     annotate(editor);
-    if (!settleUntilWritten()) {
+    if (!settleUntilWritten(editor)) {
       error = QStringLiteral("No working snapshot was written while editing");
       return false;
     }
     editor.waitForSnapshot();
+    const QString snapshotPath = editor.workingSourcePath();
     const QImage current = editor.renderCurrentOutput();
     const QString logPath = operationLogPath(snapshotPath);
     OperationLog log;
@@ -3418,6 +3440,7 @@ bool runCrashSnapshotChecks(const CaptureData &capture, QString &error) {
     }
   }
 
+  QString quitSnapshot;
   {
     CaptureEditor quitEditor(capture);
     quitEditor.resize(800, 600);
@@ -3425,14 +3448,37 @@ bool runCrashSnapshotChecks(const CaptureData &capture, QString &error) {
     annotate(quitEditor);
     QTest::keyClick(&quitEditor, Qt::Key_Escape);
     QCoreApplication::processEvents();
-    if (!settleUntilWritten() ||
+    if (!settleUntilWritten(quitEditor) ||
         !QTest::qWaitFor([&] { return !quitEditor.isVisible(); }, 5000)) {
       error = QStringLiteral("Editing before a quit left no snapshot to clean");
       return false;
     }
+    quitSnapshot = quitEditor.workingSourcePath();
   }
-  if (QFile::exists(snapshotPath)) {
+  if (QFile::exists(quitSnapshot)) {
     error = QStringLiteral("Quitting left the working snapshot behind");
+    return false;
+  }
+
+  // Two editors alive at once, as across a macOS W handoff: closing one
+  // leaves the other's recovery files where they are.
+  auto leaving = std::make_unique<CaptureEditor>(capture);
+  CaptureEditor staying(capture);
+  for (CaptureEditor *editor : {leaving.get(), &staying}) {
+    editor->resize(800, 600);
+    editor->show();
+    annotate(*editor);
+  }
+  if (!settleUntilWritten(*leaving) || !settleUntilWritten(staying) ||
+      !leaving->waitForSnapshot() || !staying.waitForSnapshot() ||
+      leaving->workingSourcePath() == staying.workingSourcePath()) {
+    error = QStringLiteral("Two live editors shared one working snapshot");
+    return false;
+  }
+  leaving.reset();
+  if (!QFile::exists(staying.workingSourcePath()) ||
+      !QFile::exists(staying.workingLogPath())) {
+    error = QStringLiteral("Closing one editor removed another's working document");
     return false;
   }
   return true;
@@ -3644,8 +3690,8 @@ bool runEditorWindowConfigCheck(QString &error) {
       !floatRule.contains(QStringLiteral("center = true")) ||
       tiledRule.contains(QStringLiteral("float = true")) ||
       !tiledRule.contains(QStringLiteral("enabled = false")) ||
-      !floatRule.contains(QStringLiteral("omacap-editor-float")) ||
-      !tiledRule.contains(QStringLiteral("omacap-editor-float"))) {
+      !floatRule.contains(QStringLiteral("turin-editor-float")) ||
+      !tiledRule.contains(QStringLiteral("turin-editor-float"))) {
     error = QStringLiteral("Editor float rule script is wrong");
     return false;
   }
@@ -4689,7 +4735,6 @@ bool runTextClickAwayCommitCheck(QApplication &application, QString &error) {
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
 
-  const QString snapshotPath = temporarySnapshotPath();
   const QRectF selection(100, 100, 550, 370);
   const qreal ascent = QFontMetricsF(annotationTextFont(5.0)).ascent();
   const auto textAnnotation = [&ascent](const QPointF &origin,
@@ -4703,9 +4748,9 @@ bool runTextClickAwayCommitCheck(QApplication &application, QString &error) {
     return text;
   };
   CaptureEditor editor(capture);
-  const auto snapshotMatches = [&editor, &snapshotPath](const QImage &expected) {
+  const auto snapshotMatches = [&editor](const QImage &expected) {
     return !expected.isNull() &&
-           flushedSnapshot(editor, snapshotPath)
+           flushedSnapshot(editor)
                    .convertToFormat(expected.format()) == expected;
   };
   editor.resize(800, 600);
@@ -5791,8 +5836,8 @@ bool runFollowPointerSmoke(QApplication &application, QString &error) {
     CaptureEditor unvisited(capture, CaptureEditor::CaptureMode::Region);
     unvisited.setSuppressSnapshots(true);
     unvisited.resize(400, 300);
-    unvisited.winId();
-    unvisited.setLayerWindow(LayerShellQt::Window::get(unvisited.windowHandle()));
+    const auto overlay = OverlaySurface::attach(unvisited, unvisited.screen());
+    unvisited.setOverlaySurface(overlay.get());
     QFile::remove(askedPath);
     unvisited.show();
     for (waited.restart(); !followed() && waited.elapsed() < 10000;)
@@ -6068,9 +6113,6 @@ bool runSpotlightWheelSmoke(QApplication &application, QString &error) {
   }
   capture.previewSize = capture.source.size();
 
-  const QString snapshotPath = temporarySnapshotPath();
-  QFile::remove(snapshotPath);
-
   const auto armSpotlightTool = [&application](CaptureEditor &editor) {
     editor.resize(800, 600);
     editor.show();
@@ -6109,14 +6151,14 @@ bool runSpotlightWheelSmoke(QApplication &application, QString &error) {
     error = QStringLiteral("Spotlight tool did not stay armed after placement");
     return false;
   }
-  const QImage placed = flushedSnapshot(editor, snapshotPath);
+  const QImage placed = flushedSnapshot(editor);
   if (placed.isNull()) {
     error = QStringLiteral("Spotlight placement did not render a snapshot");
     return false;
   }
 
   sendWheel(editor, overSpotlight, 4);
-  const QImage adjusted = flushedSnapshot(editor, snapshotPath);
+  const QImage adjusted = flushedSnapshot(editor);
   if (adjusted.isNull() || adjusted == placed) {
     error = QStringLiteral(
         "Wheel over a placed spotlight did not change its magnification");
@@ -6125,20 +6167,20 @@ bool runSpotlightWheelSmoke(QApplication &application, QString &error) {
   for (int notch = 0; notch < 4; ++notch)
     QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != placed) {
+  if (flushedSnapshot(editor) != placed) {
     error = QStringLiteral("Undo did not restore the spotlight magnification");
     return false;
   }
   for (int notch = 0; notch < 4; ++notch)
     QTest::keyClick(&editor, Qt::Key_Y, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != adjusted) {
+  if (flushedSnapshot(editor) != adjusted) {
     error = QStringLiteral("Redo did not restore the adjusted magnification");
     return false;
   }
 
   sendWheel(editor, awayFromSpotlight, 4);
-  if (flushedSnapshot(editor, snapshotPath) != adjusted) {
+  if (flushedSnapshot(editor) != adjusted) {
     error = QStringLiteral(
         "Wheel away from a spotlight changed the placed spotlight");
     return false;
@@ -6151,14 +6193,13 @@ bool runSpotlightWheelSmoke(QApplication &application, QString &error) {
   armSpotlightTool(defaultEditor);
   sendWheel(defaultEditor, awayFromSpotlight, 4);
   drawSpotlight(defaultEditor);
-  const QImage inherited = flushedSnapshot(defaultEditor, snapshotPath);
+  const QImage inherited = flushedSnapshot(defaultEditor);
   if (inherited.isNull() || inherited == placed) {
     error = QStringLiteral(
         "Wheel away from any spotlight did not move the default magnification");
     return false;
   }
   defaultEditor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -6577,10 +6618,10 @@ bool runNotificationArgvCheck(QString &error) {
     error = QStringLiteral("image-less notification carried --exec/--image");
     return false;
   }
-  // The summary is "OmaCap", by which a recording takes OmaCap's toasts down;
+  // The summary is "Turin", by which a recording takes Turin's toasts down;
   // the message is the body, which Omarchy's shell reads as markup.
   if (plain.last() != QStringLiteral("Screenshot copied") ||
-      plain.at(plain.size() - 2) != QStringLiteral("OmaCap") ||
+      plain.at(plain.size() - 2) != QStringLiteral("Turin") ||
       captureNotificationArguments(QStringLiteral("a <b> & c")).last() !=
           QStringLiteral("a &lt;b&gt; &amp; c") ||
       plain.indexOf(QStringLiteral("-t")) < 0 ||
@@ -6632,7 +6673,7 @@ bool runNotificationArgvCheck(QString &error) {
     error = QStringLiteral("--image does not carry the saved path");
     return false;
   }
-  if (saved.at(image - 2) != QStringLiteral("OmaCap") ||
+  if (saved.at(image - 2) != QStringLiteral("Turin") ||
       saved.at(image - 1) != QStringLiteral("Screenshot saved\nClick to edit")) {
     error = QStringLiteral("saved notification's summary or body is wrong: %1")
                 .arg(saved.join(QStringLiteral(" | ")));
@@ -6640,7 +6681,7 @@ bool runNotificationArgvCheck(QString &error) {
   }
 
   // Sending runs omarchy-notification-send, here a stand-in that records
-  // what it was asked and answers -p with an id, fails, or hangs. While OmaCap
+  // what it was asked and answers -p with an id, fails, or hangs. While Turin
   // records, the notification would be in the recording: the message goes to
   // the log instead. Otherwise it is listed for the recorder to take down, a
   // `?` and then its id, after any already listed.
@@ -7143,7 +7184,6 @@ bool runStuckModifierSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -7166,13 +7206,13 @@ bool runStuckModifierSmoke(QApplication &application, QString &error) {
       editor.toScreenPointForTest(QPointF(100, 295)).toPoint();
   const QPoint arrowEnd =
       editor.toScreenPointForTest(QPointF(300, 265)).toPoint();
-  const QImage before = flushedSnapshot(editor, snapshotPath);
+  const QImage before = flushedSnapshot(editor);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::ShiftModifier, arrowStart);
   QTest::mouseMove(&editor, arrowEnd, 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::ShiftModifier,
                       arrowEnd);
   application.processEvents();
-  const QImage drawn = flushedSnapshot(editor, snapshotPath);
+  const QImage drawn = flushedSnapshot(editor);
   if (drawn == before) {
     error = QStringLiteral("Stuck-modifier smoke: nothing was drawn");
     return false;
@@ -7203,7 +7243,7 @@ bool runStuckModifierSmoke(QApplication &application, QString &error) {
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::ShiftModifier,
                       arrowEnd);
   application.processEvents();
-  const QImage snapped = flushedSnapshot(editor, snapshotPath);
+  const QImage snapped = flushedSnapshot(editor);
   const auto snappedInk = [&snapped](int x, int y) {
     for (int dy = -3; dy <= 3; ++dy) {
       for (int dx = -3; dx <= 3; ++dx) {
@@ -7219,7 +7259,6 @@ bool runStuckModifierSmoke(QApplication &application, QString &error) {
     return false;
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -7243,7 +7282,6 @@ bool runSpotlightHandleSmoke(QApplication &application, QString &error) {
     }
   }
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -7264,7 +7302,7 @@ bool runSpotlightHandleSmoke(QApplication &application, QString &error) {
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(400, 325));
   application.processEvents();
 
-  const QImage placed = flushedSnapshot(editor, snapshotPath);
+  const QImage placed = flushedSnapshot(editor);
   if (placed.isNull()) {
     error = QStringLiteral("Spotlight handle smoke: nothing was rendered");
     return false;
@@ -7275,7 +7313,7 @@ bool runSpotlightHandleSmoke(QApplication &application, QString &error) {
   QTest::mouseMove(&editor, QPoint(430, 340), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(430, 340));
   application.processEvents();
-  const QImage resized = flushedSnapshot(editor, snapshotPath);
+  const QImage resized = flushedSnapshot(editor);
   if (resized == placed) {
     error = QStringLiteral("Dragging a spotlight's handle did nothing");
     return false;
@@ -7288,13 +7326,12 @@ bool runSpotlightHandleSmoke(QApplication &application, QString &error) {
   QTest::mouseMove(&editor, QPoint(330, 265), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(330, 265));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == resized) {
+  if (flushedSnapshot(editor) == resized) {
     error = QStringLiteral("Dragging a spotlight's handle moved it instead of "
                            "resizing it");
     return false;
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -7774,7 +7811,6 @@ bool runSelectOutsideCanvasSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
   // Omasnap's window gray, styled with no padding: the canvas is the
   // screenshot until a layer grows it, and the card keeps its shadow.
   CaptureLook slate;
@@ -7802,7 +7838,7 @@ bool runSelectOutsideCanvasSmoke(QApplication &application, QString &error) {
     return QPoint(qRound(mapped.x()), qRound(mapped.y()));
   };
   const auto currentOutput = [&] {
-    return flushedSnapshot(editor, snapshotPath);
+    return flushedSnapshot(editor);
   };
   const auto expectedCurrent = [&](const CaptureLook &look) {
     return renderCapture(capture, selection,
@@ -8189,7 +8225,6 @@ bool runSelectOutsideCanvasSmoke(QApplication &application, QString &error) {
   }
   restored.close();
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -8486,7 +8521,6 @@ bool runEyedropperSmoke(QApplication &application, QString &error) {
   painter.fillRect(QRect(560, 140, 120, 120), QColor(QStringLiteral("#f59f00")));
   painter.end();
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -8506,12 +8540,12 @@ bool runEyedropperSmoke(QApplication &application, QString &error) {
   QTest::keyClick(&editor, Qt::Key_V);
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(280, 250));
   application.processEvents();
-  const QImage before = flushedSnapshot(editor, snapshotPath);
+  const QImage before = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_A); // back to the arrow tool
   QTest::keyClick(&editor, Qt::Key_I); // eyedropper
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(620, 440));
   application.processEvents();
-  const QImage recolored = flushedSnapshot(editor, snapshotPath);
+  const QImage recolored = flushedSnapshot(editor);
   if (recolored == before) {
     error = QStringLiteral("Sampling a color did not recolor the selected "
                            "layer");
@@ -8523,7 +8557,7 @@ bool runEyedropperSmoke(QApplication &application, QString &error) {
   QTest::keyClick(&editor, Qt::Key_I);
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(620, 200));
   application.processEvents();
-  const QImage twice = flushedSnapshot(editor, snapshotPath);
+  const QImage twice = flushedSnapshot(editor);
   if (twice == recolored) {
     error = QStringLiteral("Sampling a color dropped the selection");
     return false;
@@ -8535,12 +8569,11 @@ bool runEyedropperSmoke(QApplication &application, QString &error) {
   QTest::mouseMove(&editor, QPoint(340, 470), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(340, 470));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == twice) {
+  if (flushedSnapshot(editor) == twice) {
     error = QStringLiteral("Sampling a color took the tool away");
     return false;
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -8944,7 +8977,6 @@ bool runEllipseToolSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -8963,7 +8995,7 @@ bool runEllipseToolSmoke(QApplication &application, QString &error) {
                          CaptureLook::plain());
   };
   const auto snapshotMatches = [&](const QImage &image) {
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   const auto ellipseAnnotation = [](const QPointF &start, const QPointF &end) {
@@ -9078,7 +9110,6 @@ bool runEllipseToolSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -9167,7 +9198,6 @@ bool runShapeFillToolSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -9184,7 +9214,7 @@ bool runShapeFillToolSmoke(QApplication &application, QString &error) {
                          CaptureLook::plain());
   };
   const auto snapshotMatches = [&](const QImage &image) {
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   const auto shape = [](Annotation::Kind kind, const QPointF &start,
@@ -9359,7 +9389,6 @@ bool runShapeFillToolSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -9372,7 +9401,6 @@ bool runCenteredCreationSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -9389,7 +9417,7 @@ bool runCenteredCreationSmoke(QApplication &application, QString &error) {
                          CaptureLook::plain());
   };
   const auto snapshotMatches = [&](const QImage &image) {
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   const auto shape = [](Annotation::Kind kind, const QPointF &start,
@@ -9495,7 +9523,6 @@ bool runCenteredCreationSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -9920,7 +9947,6 @@ bool runTextPillSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -9937,7 +9963,7 @@ bool runTextPillSmoke(QApplication &application, QString &error) {
                          CaptureLook::plain());
   };
   const auto snapshotMatches = [&](const QImage &image) {
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   const qreal ascent = QFontMetricsF(annotationTextFont(5.0)).ascent();
@@ -10019,7 +10045,6 @@ bool runTextPillSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -10033,7 +10058,6 @@ bool runSelectAllDeleteSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -10051,7 +10075,7 @@ bool runSelectAllDeleteSmoke(QApplication &application, QString &error) {
   };
   const auto snapshotMatches = [&](const QImage &image) {
     // Snapshots are written off the UI thread, so flush before reading.
-    return flushedSnapshot(editor, snapshotPath).convertToFormat(image.format()) ==
+    return flushedSnapshot(editor).convertToFormat(image.format()) ==
            image;
   };
   const auto drag = [&](const QPoint &from, const QPoint &to) {
@@ -10154,7 +10178,6 @@ bool runSelectAllDeleteSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -10429,7 +10452,6 @@ bool runDuplicateLayerSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -10448,7 +10470,7 @@ bool runDuplicateLayerSmoke(QApplication &application, QString &error) {
                          CaptureLook::plain());
   };
   const auto snapshotMatches = [&](const QImage &image) {
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   const auto rectangle = [](const QPointF &start, const QPointF &end) {
@@ -10560,7 +10582,6 @@ bool runDuplicateLayerSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -10574,7 +10595,6 @@ bool runKeyboardNudgeSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -10599,7 +10619,7 @@ bool runKeyboardNudgeSmoke(QApplication &application, QString &error) {
   const auto snapshotMatches = [&](const Annotation &expected) {
     const QImage image =
         renderCapture(capture, selection, {expected}, CaptureLook::plain());
-    return flushedSnapshot(editor, snapshotPath)
+    return flushedSnapshot(editor)
                    .convertToFormat(image.format()) == image;
   };
   // A run of nudges writes its snapshot once, ~100 ms after the last key.
@@ -10743,7 +10763,6 @@ bool runKeyboardNudgeSmoke(QApplication &application, QString &error) {
   }
 
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -10759,7 +10778,6 @@ bool runLayerHandlesSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -10806,7 +10824,7 @@ bool runLayerHandlesSmoke(QApplication &application, QString &error) {
   }
   drag(QPoint(400, 261), QPoint(460, 331));
   {
-    const QRect after = inkBounds(flushedSnapshot(editor, snapshotPath));
+    const QRect after = inkBounds(flushedSnapshot(editor));
     if (std::abs(after.right() - 360) > 4) {
       error = QStringLiteral("The right handle did not move that edge");
       return false;
@@ -10821,7 +10839,7 @@ bool runLayerHandlesSmoke(QApplication &application, QString &error) {
   // collapsing against the edge it crossed.
   drag(QPoint(460, 261), QPoint(150, 261));
   {
-    const QRect flipped = inkBounds(flushedSnapshot(editor, snapshotPath));
+    const QRect flipped = inkBounds(flushedSnapshot(editor));
     if (flipped.width() < 20) {
       error = QStringLiteral("Dragging an edge through the shape collapsed it");
       return false;
@@ -10832,7 +10850,6 @@ bool runLayerHandlesSmoke(QApplication &application, QString &error) {
     }
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -11042,7 +11059,6 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
   CaptureEditor editor(capture);
   editor.resize(800, 600);
   editor.show();
@@ -11062,12 +11078,12 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   application.processEvents();
 
   // Inside the outline is canvas: the arrow tool draws there.
-  const QImage beforeDraw = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeDraw = flushedSnapshot(editor);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(380, 320));
   QTest::mouseMove(&editor, QPoint(450, 360), 10);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(450, 360));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == beforeDraw) {
+  if (flushedSnapshot(editor) == beforeDraw) {
     error = QStringLiteral("Drawing inside a hollow shape did not draw");
     return false;
   }
@@ -11075,7 +11091,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   application.processEvents();
 
   // On the outline it grabs and moves, and the arrow tool survives.
-  const QImage beforeMove = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeMove = flushedSnapshot(editor);
   const int layersBeforeMove = editor.annotationCountForTest();
   QTest::mouseMove(&editor, QPoint(300, 250), 10);
   application.processEvents();
@@ -11123,7 +11139,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
                 .arg(editor.annotationCountForTest());
     return false;
   }
-  if (flushedSnapshot(editor, snapshotPath) == beforeMove) {
+  if (flushedSnapshot(editor) == beforeMove) {
     error = QStringLiteral("Grabbing an edge did not move the layer");
     return false;
   }
@@ -11139,10 +11155,10 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   // That move is an edit like any other, so one undo puts it back and a
   // second one is needed to reach whatever came before it.
   {
-    const QImage moved = flushedSnapshot(editor, snapshotPath);
+    const QImage moved = flushedSnapshot(editor);
     QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
     application.processEvents();
-    const QImage undone = flushedSnapshot(editor, snapshotPath);
+    const QImage undone = flushedSnapshot(editor);
     if (undone == moved) {
       error = QStringLiteral("Undo did not put the moved layer back");
       return false;
@@ -11153,7 +11169,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
     }
     QTest::keyClick(&editor, Qt::Key_Y, Qt::ControlModifier);
     application.processEvents();
-    if (flushedSnapshot(editor, snapshotPath) != moved) {
+    if (flushedSnapshot(editor) != moved) {
       error = QStringLiteral("Redo did not restore the move");
       return false;
     }
@@ -11161,7 +11177,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
 
   // Still the arrow tool. The moved layer is selected, so one click on empty
   // canvas puts it down without drawing anything...
-  const QImage beforeDismiss = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeDismiss = flushedSnapshot(editor);
   const int layersBeforeDismiss = editor.annotationCountForTest();
   if (editor.selectedCountForTest() == 0) {
     error = QStringLiteral("Moving a layer did not leave it selected");
@@ -11176,7 +11192,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(620, 200));
   application.processEvents();
   if (editor.annotationCountForTest() != layersBeforeDismiss ||
-      flushedSnapshot(editor, snapshotPath) != beforeDismiss) {
+      flushedSnapshot(editor) != beforeDismiss) {
     error = QStringLiteral("Clicking off a selected layer drew something");
     return false;
   }
@@ -11203,7 +11219,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
     }
     QTest::keyClick(&editor, Qt::Key_A); // a drawing tool, not Select
     application.processEvents();
-    const QImage beforeResize = flushedSnapshot(editor, snapshotPath);
+    const QImage beforeResize = flushedSnapshot(editor);
     const int layersBeforeResize = editor.annotationCountForTest();
     QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(350, 300));
     QTest::mouseMove(&editor, QPoint(420, 360), 10);
@@ -11213,7 +11229,7 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
       error = QStringLiteral("Dragging a handle drew instead of resizing");
       return false;
     }
-    if (flushedSnapshot(editor, snapshotPath) == beforeResize) {
+    if (flushedSnapshot(editor) == beforeResize) {
       error = QStringLiteral("Dragging a handle did not resize the layer");
       return false;
     }
@@ -11280,17 +11296,16 @@ bool runHoverMoveSmoke(QApplication &application, QString &error) {
   }
 
   // ...and the drag after that draws an arrow.
-  const QImage beforeSecond = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeSecond = flushedSnapshot(editor);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(620, 200));
   QTest::mouseMove(&editor, QPoint(660, 260), 10);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(660, 260));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == beforeSecond) {
+  if (flushedSnapshot(editor) == beforeSecond) {
     error = QStringLiteral("Could not draw after dismissing the selection");
     return false;
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -11305,7 +11320,6 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -11328,7 +11342,7 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(350, 411));
   application.processEvents();
   const QPoint crossing(250, 195); // annotation coords, where they meet
-  const QImage drawn = flushedSnapshot(editor, snapshotPath);
+  const QImage drawn = flushedSnapshot(editor);
   const QColor second = drawn.pixelColor(crossing);
   if (second == QColor(QStringLiteral("#182030"))) {
     error = QStringLiteral("Layer order smoke: the strokes did not cross");
@@ -11340,7 +11354,7 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(220, 311));
   application.processEvents();
   const QColor raised =
-      flushedSnapshot(editor, snapshotPath).pixelColor(crossing);
+      flushedSnapshot(editor).pixelColor(crossing);
   if (raised == second) {
     error = QStringLiteral("Clicking a layer did not bring it to the top");
     return false;
@@ -11348,7 +11362,7 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   // And that reorder is an edit like any other.
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath).pixelColor(crossing) != second) {
+  if (flushedSnapshot(editor).pixelColor(crossing) != second) {
     error = QStringLiteral("Undo did not put the order back");
     return false;
   }
@@ -11362,7 +11376,7 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   application.processEvents();
   const QPoint counterCenter(511, 86);
   const QColor counterInk =
-      flushedSnapshot(editor, snapshotPath).pixelColor(counterCenter);
+      flushedSnapshot(editor).pixelColor(counterCenter);
   if (counterInk == QColor(QStringLiteral("#182030"))) {
     error = QStringLiteral("Layer order smoke: the counter did not go down");
     return false;
@@ -11375,13 +11389,12 @@ bool runLayerOrderSmoke(QApplication &application, QString &error) {
   QTest::mouseMove(&editor, QPoint(690, 211), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(690, 211));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath).pixelColor(counterCenter) !=
+  if (flushedSnapshot(editor).pixelColor(counterCenter) !=
       counterInk) {
     error = QStringLiteral("A layer drawn later covered the counter");
     return false;
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -11704,7 +11717,6 @@ bool runLayerWeightSmoke(QApplication &application, QString &error) {
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   capture.source.fill(QColor(QStringLiteral("#182030")));
   capture.previewSize = capture.source.size();
-  const QString snapshotPath = temporarySnapshotPath();
 
   CaptureEditor editor(capture);
   editor.resize(800, 600);
@@ -11738,7 +11750,7 @@ bool runLayerWeightSmoke(QApplication &application, QString &error) {
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(200, 250));
   application.processEvents();
   {
-    const QImage drawn = flushedSnapshot(editor, snapshotPath);
+    const QImage drawn = flushedSnapshot(editor);
     if (!ink(drawn, 100, 145) || ink(drawn, 105, 145)) {
       error = QStringLiteral("Weight smoke: the stroke is not where expected");
       return false;
@@ -11749,7 +11761,7 @@ bool runLayerWeightSmoke(QApplication &application, QString &error) {
   // instead would have carried that edge out to x 54.
   wheel(4);
   {
-    const QImage heavier = flushedSnapshot(editor, snapshotPath);
+    const QImage heavier = flushedSnapshot(editor);
     if (!ink(heavier, 100, 145) || !ink(heavier, 103, 145)) {
       error = QStringLiteral("The wheel did not thicken the selected layer");
       return false;
@@ -11762,7 +11774,7 @@ bool runLayerWeightSmoke(QApplication &application, QString &error) {
   }
   wheel(-4);
   {
-    const QImage lighter = flushedSnapshot(editor, snapshotPath);
+    const QImage lighter = flushedSnapshot(editor);
     if (!ink(lighter, 100, 145) || ink(lighter, 105, 145)) {
       error = QStringLiteral("The wheel did not thin the layer back down");
       return false;
@@ -11800,26 +11812,25 @@ bool runLayerWeightSmoke(QApplication &application, QString &error) {
     // Filled interior: (350,265)-(450,335) in annotation space. Just outside
     // the left edge is bare; two notches up must cover it, and two back down
     // must uncover it again.
-    const QImage before = flushedSnapshot(editor, snapshotPath);
+    const QImage before = flushedSnapshot(editor);
     if (!ink(before, 360, 300) || ink(before, 340, 300)) {
       error = QStringLiteral("Filled shape did not render where expected");
       return false;
     }
     wheel(2);
-    const QImage grown = flushedSnapshot(editor, snapshotPath);
+    const QImage grown = flushedSnapshot(editor);
     if (!ink(grown, 340, 300)) {
       error = QStringLiteral("The wheel did not grow the filled shape");
       return false;
     }
     wheel(-2);
-    const QImage back = flushedSnapshot(editor, snapshotPath);
+    const QImage back = flushedSnapshot(editor);
     if (ink(back, 340, 300)) {
       error = QStringLiteral("The wheel did not shrink the filled shape back");
       return false;
     }
   }
   editor.close();
-  QFile::remove(snapshotPath);
   return true;
 }
 
@@ -12691,7 +12702,7 @@ int main(int argc, char **argv) {
   qputenv("QT_QPA_PLATFORMTHEME", "generic");
   QApplication application(argc, argv);
   QCommandLineParser parser;
-  parser.setApplicationDescription(QStringLiteral("OmaCap screenshot smoke checks"));
+  parser.setApplicationDescription(QStringLiteral("Turin screenshot smoke checks"));
   parser.addHelpOption();
   const QCommandLineOption outputDirectoryOption(
       QStringLiteral("output-dir"),
@@ -13327,8 +13338,6 @@ int main(int argc, char **argv) {
     qWarning().noquote() << snapshotError;
     return 96;
   }
-  const QString snapshotPath = temporarySnapshotPath();
-  QFile::remove(snapshotPath);
   const QString savedRoot = QDir(outputDirectory).absoluteFilePath(QStringLiteral("saved"));
   QDir(savedRoot).removeRecursively();
   qputenv("OMACAP_SCREENSHOT_DIR", savedRoot.toUtf8());
@@ -13408,7 +13417,7 @@ int main(int argc, char **argv) {
 
     dragRectangle(true);
     const QImage freeExpected = expectedRectangle(QPointF(295, 160));
-    if (flushedSnapshot(constraintEditor, snapshotPath).convertToFormat(freeExpected.format()) !=
+    if (flushedSnapshot(constraintEditor).convertToFormat(freeExpected.format()) !=
         freeExpected)
       return 91;
     QTest::keyClick(&constraintEditor, Qt::Key_Z, Qt::ControlModifier);
@@ -13416,7 +13425,7 @@ int main(int argc, char **argv) {
 
     dragRectangle(false);
     const QImage constrainedExpected = expectedRectangle(QPointF(295, 220));
-    if (flushedSnapshot(constraintEditor, snapshotPath).convertToFormat(constrainedExpected.format()) !=
+    if (flushedSnapshot(constraintEditor).convertToFormat(constrainedExpected.format()) !=
         constrainedExpected)
       return 92;
     constraintEditor.close();
@@ -13465,12 +13474,11 @@ int main(int argc, char **argv) {
     QTest::mouseRelease(&cropEditor, Qt::LeftButton, Qt::NoModifier,
                         QPoint(0, leftHandle.y()));
     application.processEvents();
-    const QImage cropped = flushedSnapshot(cropEditor, snapshotPath);
+    const QImage cropped = flushedSnapshot(cropEditor);
     if (cropped.isNull() || cropped.width() < 16 || cropped.width() > 64 ||
         cropped.height() != 64)
       return 93;
     cropEditor.close();
-    QFile::remove(snapshotPath);
   }
 
   {
@@ -13505,7 +13513,7 @@ int main(int argc, char **argv) {
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier,
                       QPoint(650, 470));
   application.processEvents();
-  const QImage initialSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage initialSnapshot = flushedSnapshot(editor);
   if (initialSnapshot.isNull())
     return 37;
   if (editor.cursor().shape() != Qt::ArrowCursor ||
@@ -13525,7 +13533,7 @@ int main(int argc, char **argv) {
   application.processEvents();
   if (editor.cursor().shape() != Qt::CrossCursor)
     return 26;
-  const QImage arrowSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage arrowSnapshot = flushedSnapshot(editor);
   if (arrowSnapshot.isNull() || arrowSnapshot == initialSnapshot)
     return 38;
   QTest::mouseClick(&editor, Qt::RightButton, Qt::NoModifier, QPoint(100, 100));
@@ -13539,17 +13547,17 @@ int main(int argc, char **argv) {
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier,
                       QPoint(420, 315));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != initialSnapshot)
+  if (flushedSnapshot(editor) != initialSnapshot)
     return 56;
   QTest::keyClick(&editor, Qt::Key_Y, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != arrowSnapshot)
+  if (flushedSnapshot(editor) != arrowSnapshot)
     return 57;
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(140, 140));
   application.processEvents();
   QTest::keyClick(&editor, Qt::Key_Delete);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != arrowSnapshot)
+  if (flushedSnapshot(editor) != arrowSnapshot)
     return 39;
   QTest::keyClick(&editor, Qt::Key_L);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(260, 210));
@@ -13559,16 +13567,16 @@ int main(int argc, char **argv) {
   application.processEvents();
   if (editor.cursor().shape() != Qt::CrossCursor)
     return 27;
-  const QImage lineSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage lineSnapshot = flushedSnapshot(editor);
   if (lineSnapshot.isNull() || lineSnapshot == arrowSnapshot)
     return 40;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != arrowSnapshot)
+  if (flushedSnapshot(editor) != arrowSnapshot)
     return 41;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != lineSnapshot)
+  if (flushedSnapshot(editor) != lineSnapshot)
     return 42;
 
   QTest::keyClick(&editor, Qt::Key_V);
@@ -13599,18 +13607,18 @@ int main(int argc, char **argv) {
       editor.grab().toImage().copy(QRect(100, 150, 600, 350));
   if (beforeSelectorZoom == afterSelectorZoom)
     return 30;
-  const QImage scaledLineSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage scaledLineSnapshot = flushedSnapshot(editor);
   if (scaledLineSnapshot.isNull() || scaledLineSnapshot == lineSnapshot)
     return 45;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != lineSnapshot)
+  if (flushedSnapshot(editor) != lineSnapshot)
     return 46;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != scaledLineSnapshot)
+  if (flushedSnapshot(editor) != scaledLineSnapshot)
     return 47;
-  const QImage beforeFreehandSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeFreehandSnapshot = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_F);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(270, 390));
   QTest::mouseMove(&editor, QPoint(330, 360), 10);
@@ -13619,7 +13627,7 @@ int main(int argc, char **argv) {
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier,
                       QPoint(530, 420));
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == beforeFreehandSnapshot)
+  if (flushedSnapshot(editor) == beforeFreehandSnapshot)
     return 28;
   // The pointer is left on the stroke it just drew, where a press would move
   // it; the crosshair belongs to empty canvas.
@@ -13627,15 +13635,15 @@ int main(int argc, char **argv) {
   application.processEvents();
   if (editor.cursor().shape() != Qt::CrossCursor)
     return 28;
-  const QImage beforeMarkerSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeMarkerSnapshot = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_2);
   QTest::keyClick(&editor, Qt::Key_C);
   QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(470, 300));
   application.processEvents();
   if (editor.armedToolForTest() != CaptureEditor::Tool::Marker ||
-      flushedSnapshot(editor, snapshotPath) == beforeMarkerSnapshot)
+      flushedSnapshot(editor) == beforeMarkerSnapshot)
     return 48;
-  const QImage beforeTextSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeTextSnapshot = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_T);
   // Text size options appear when the text button is hovered.
   QTest::mouseMove(
@@ -13664,42 +13672,42 @@ int main(int argc, char **argv) {
   application.processEvents();
   if (!editor.grab().save(outputRoot + QStringLiteral("-text-committed.png"),
                           "PNG") ||
-      flushedSnapshot(editor, snapshotPath) == beforeTextSnapshot)
+      flushedSnapshot(editor) == beforeTextSnapshot)
     return 20;
-  const QImage beforeMoveSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeMoveSnapshot = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_V);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(400, 300));
   QTest::mouseMove(&editor, QPoint(420, 315), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier,
                       QPoint(420, 315));
   application.processEvents();
-  const QImage movedSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage movedSnapshot = flushedSnapshot(editor);
   if (movedSnapshot.isNull() || movedSnapshot == beforeMoveSnapshot)
     return 49;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != beforeMoveSnapshot)
+  if (flushedSnapshot(editor) != beforeMoveSnapshot)
     return 50;
   QTest::keyClick(&editor, Qt::Key_Y, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != movedSnapshot)
+  if (flushedSnapshot(editor) != movedSnapshot)
     return 51;
-  const QImage beforeEndpointSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeEndpointSnapshot = flushedSnapshot(editor);
   QTest::mousePress(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(590, 365));
   QTest::mouseMove(&editor, QPoint(620, 380), 20);
   QTest::mouseRelease(&editor, Qt::LeftButton, Qt::NoModifier,
                       QPoint(620, 380));
   application.processEvents();
-  const QImage resizedSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage resizedSnapshot = flushedSnapshot(editor);
   if (resizedSnapshot.isNull() || resizedSnapshot == beforeEndpointSnapshot)
     return 52;
   QTest::keyClick(&editor, Qt::Key_Z, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != beforeEndpointSnapshot)
+  if (flushedSnapshot(editor) != beforeEndpointSnapshot)
     return 53;
   QTest::keyClick(&editor, Qt::Key_Y, Qt::ControlModifier);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) != resizedSnapshot)
+  if (flushedSnapshot(editor) != resizedSnapshot)
     return 54;
   if (!editor.grab().save(outputRoot + QStringLiteral("-vector-selected.png"),
                           "PNG"))
@@ -13713,10 +13721,10 @@ int main(int argc, char **argv) {
   } else {
     return 22;
   }
-  const QImage beforeBackdropSnapshot = flushedSnapshot(editor, snapshotPath);
+  const QImage beforeBackdropSnapshot = flushedSnapshot(editor);
   QTest::keyClick(&editor, Qt::Key_B);
   application.processEvents();
-  if (flushedSnapshot(editor, snapshotPath) == beforeBackdropSnapshot)
+  if (flushedSnapshot(editor) == beforeBackdropSnapshot)
     return 55;
   // Palette toolbar button in the Style group.
   QTest::mouseMove(
@@ -13761,7 +13769,7 @@ int main(int argc, char **argv) {
     const auto redactToScreen = [&](const QPointF &point) {
       return (redactOrigin + point * redactScale).toPoint();
     };
-    const QImage beforeRedaction = flushedSnapshot(redactionEditor, snapshotPath);
+    const QImage beforeRedaction = flushedSnapshot(redactionEditor);
     const QImage beforeRedactionUi = redactionEditor.grab().toImage();
     QTest::keyClick(&redactionEditor, Qt::Key_D);
     QTest::mousePress(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
@@ -13770,7 +13778,7 @@ int main(int argc, char **argv) {
     QTest::mouseRelease(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
                         redactToScreen({295, 80}));
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) != beforeRedaction)
+    if (flushedSnapshot(redactionEditor) != beforeRedaction)
       return 72;
     QTest::mousePress(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
                       redactToScreen({175, 80}));
@@ -13781,7 +13789,7 @@ int main(int argc, char **argv) {
     const QImage pixelatedRedactionUi = redactionEditor.grab().toImage();
     if (pixelatedRedactionUi == beforeRedactionUi)
       return 83;
-    const QImage pixelatedRedaction = flushedSnapshot(redactionEditor, snapshotPath);
+    const QImage pixelatedRedaction = flushedSnapshot(redactionEditor);
     if (pixelatedRedaction.isNull() || pixelatedRedaction == beforeRedaction)
       return 73;
 
@@ -13790,16 +13798,16 @@ int main(int argc, char **argv) {
                       QPoint(360, 242));
     QTest::keyClick(&redactionEditor, Qt::Key_D);
     application.processEvents();
-    const QImage solidRedaction = flushedSnapshot(redactionEditor, snapshotPath);
+    const QImage solidRedaction = flushedSnapshot(redactionEditor);
     if (solidRedaction.isNull() || solidRedaction == pixelatedRedaction)
       return 74;
     QTest::keyClick(&redactionEditor, Qt::Key_Z, Qt::ControlModifier);
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) != pixelatedRedaction)
+    if (flushedSnapshot(redactionEditor) != pixelatedRedaction)
       return 75;
     QTest::keyClick(&redactionEditor, Qt::Key_Y, Qt::ControlModifier);
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) != solidRedaction)
+    if (flushedSnapshot(redactionEditor) != solidRedaction)
       return 76;
 
     QTest::mousePress(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
@@ -13808,12 +13816,12 @@ int main(int argc, char **argv) {
     QTest::mouseRelease(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
                         QPoint(380, 257));
     application.processEvents();
-    const QImage movedRedaction = flushedSnapshot(redactionEditor, snapshotPath);
+    const QImage movedRedaction = flushedSnapshot(redactionEditor);
     if (movedRedaction.isNull() || movedRedaction == solidRedaction)
       return 77;
     QTest::keyClick(&redactionEditor, Qt::Key_Z, Qt::ControlModifier);
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) != solidRedaction)
+    if (flushedSnapshot(redactionEditor) != solidRedaction)
       return 78;
 
     QTest::keyClick(&redactionEditor, Qt::Key_D);
@@ -13823,7 +13831,7 @@ int main(int argc, char **argv) {
     QTest::mouseRelease(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
                         QPoint(280, 202));
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) == solidRedaction ||
+    if (flushedSnapshot(redactionEditor) == solidRedaction ||
         !redactionEditor.grab().save(
             outputRoot + QStringLiteral("-secure-redaction.png"), "PNG"))
       return 79;
@@ -13833,7 +13841,7 @@ int main(int argc, char **argv) {
     QTest::mouseRelease(&redactionEditor, Qt::LeftButton, Qt::NoModifier,
                         QPoint(420, 202));
     application.processEvents();
-    if (flushedSnapshot(redactionEditor, snapshotPath) == beforeRedaction)
+    if (flushedSnapshot(redactionEditor) == beforeRedaction)
       return 81;
   }
 
@@ -14391,9 +14399,10 @@ int main(int argc, char **argv) {
                       QPoint(470, 312));
     application.processEvents();
     const QImage snapshotBeforeSave =
-        flushedSnapshot(finishEditor, snapshotPath)
+        flushedSnapshot(finishEditor)
             .convertToFormat(QImage::Format_ARGB32);
-    if (snapshotBeforeSave.isNull())
+    const QString workingSource = finishEditor.workingSourcePath();
+    if (snapshotBeforeSave.isNull() || workingSource.isEmpty())
       return 59;
     finishEditor.setProcessLauncherForTest([](const QString &, const QStringList &) { return true; });
     QTest::keyClick(&finishEditor, Qt::Key_S, Qt::ControlModifier);
@@ -14407,7 +14416,7 @@ int main(int argc, char **argv) {
                     .filePath(savedFiles.constFirst());
     if (QImage(savedPath).convertToFormat(QImage::Format_ARGB32) !=
             snapshotBeforeSave ||
-        QFile::exists(snapshotPath))
+        QFile::exists(workingSource))
       return 61;
   }
   if (!QFile::exists(savedPath))

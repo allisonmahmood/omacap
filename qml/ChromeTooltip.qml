@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // Omasnap's instant tooltip for its parent: a pill centred above it, or below when there is
 // no room above, kept inside the window.

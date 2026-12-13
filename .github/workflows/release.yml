@@ -54,7 +54,7 @@ jobs:
           test -z "$existing_tag"
           (cd dist && sha256sum --check SHA256SUMS)
           gh release create "v$VERSION" dist/* \
-            --draft --target "$GITHUB_SHA" --title "OmaCap $VERSION" \
+            --draft --target "$GITHUB_SHA" --title "Turin $VERSION" \
             --notes-file "releases/$VERSION.md"
           url=$(gh release view "v$VERSION" --json url --jq .url)
           {

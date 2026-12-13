@@ -1,19 +1,17 @@
 /** @fileoverview Remembered capture-side state. */
 #include "capture-state.hpp"
+#include "platform-traits.hpp"
 
 #include <QDir>
 #include <atomic>
 #include <QJsonDocument>
 #include <QSettings>
-#include <QStandardPaths>
 
 namespace {
 std::atomic_bool rememberLooks = true;
 
 QString statePath() {
-  return QDir(QStandardPaths::writableLocation(
-                  QStandardPaths::GenericStateLocation))
-      .filePath(QStringLiteral("omacap/capture.ini"));
+  return QDir(platformStateRoot()).filePath(QStringLiteral("omacap/capture.ini"));
 }
 } // namespace
 

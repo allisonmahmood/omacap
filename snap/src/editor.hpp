@@ -39,9 +39,7 @@ class InlineTextEdit;
 class ShortcutGuide;
 class ScrollCapturePanel;
 class PinSnapshotFile;
-namespace LayerShellQt {
-class Window;
-}
+class OverlaySurface;
 /// Corner radius for the dashed selection box around `annotation`, drawn
 /// `inset` px outside its bounds. A rounded rectangle or text pill inside a
 /// square box reads as a mistake, and while the radius is being set the box
@@ -366,11 +364,20 @@ public:
     processLauncher_ = std::move(launcher);
   }
   /** Re-presents this edit in the other editor (window or overlay) by
-   *  spawning it on the handoff document and closing this one. */
+   *  spawning it on the handoff document and closing this one once that is
+   *  launched; on macOS, once it is ready, so a failure keeps this one. */
   void handOffEditor(bool toWindow);
-  /// The layer surface this editor lives on. The scroll state toggles its
-  /// keyboard interactivity and input mask while the page underneath is live.
-  void setLayerWindow(LayerShellQt::Window *layer) { layer_ = layer; }
+  /// The overlay surface this editor lives on; null in a window or a test.
+  /// The scroll state toggles its keyboard while the page underneath is live.
+  void setOverlaySurface(OverlaySurface *overlay) { overlay_ = overlay; }
+  /// Closes as Escape finally does, for a host replacing the editor: an
+  /// edited capture goes to the recents shelf, or back to its pin, first,
+  /// and an open Save As is cancelled. An export, handoff, pin or dismissal
+  /// already under way closes it when done; a failed one leaves it open.
+  void dismiss();
+  /// Whether nothing the destructor waits for still runs, so a host that
+  /// outlives editors can delete a closed one without its GUI thread waiting.
+  [[nodiscard]] bool workersIdle() const;
   /// Whether the select phase is in scroll mode. Test accessor.
   [[nodiscard]] bool scrollModeForTest() const { return scrollMode_; }
   /// Hands a stitched image to the editor as the scroll panel would. Test hook.
@@ -477,7 +484,7 @@ public:
     return textSizePanelRect();
   }
   /// Record mode: the picker hands its area to the video process instead of
-  /// capturing it (`omacap --record` opens it so). V toggles it.
+  /// capturing it (`turin --record` opens it so). V toggles it.
   void setRecordMode(bool record);
   [[nodiscard]] bool recordModeForTest() const { return recordMode_; }
   [[nodiscard]] QPoint modeSwitchCenterForTest(bool record) const {
@@ -809,6 +816,9 @@ private:
   void runOcr(const QRectF &localSelection = {});
   void dismissOcrOverlay();
   void paintOcrOverlay(QPainter &painter, const QRectF &image, qreal scale);
+  /// Shows `status` in the status pill verbatim. A key hint goes through
+  /// platformKeyText() as a literal, before .arg(), so the file names, window
+  /// titles and errors interpolated into it stay as they are.
   void setStatus(QString status);
   /** Default-layer annotations as the edit view shows them right now. */
   struct LiveLayers {
@@ -896,7 +906,7 @@ private:
   /// The monitor as captured, kept apart from capture_.monitor (which a
   /// stitched result replaces) so the screen can be captured again.
   MonitorInfo liveMonitor_;
-  LayerShellQt::Window *layer_ = nullptr;
+  OverlaySurface *overlay_ = nullptr;
   ScrollCapturePanel *scrollPanel_ = nullptr;
   CaptureMode captureMode_ = CaptureMode::Region;
   /// Coordinate space used by the capture being edited.
@@ -1120,7 +1130,13 @@ private:
   EditState dragStartState_;
   bool dragStartStateValid_ = false;
   bool dragChanged_ = false;
+  /// The working snapshot in use; empty before the first edit and once
+  /// output or a new document retires it.
   QString snapshotPath_;
+  /// This editor's snapshot path for its whole life, drawn on first use, so
+  /// an editor alive beside it in one process (a macOS W handoff) never
+  /// overwrites or removes its recovery files.
+  QString ownSnapshotPath_;
   std::shared_ptr<PinSnapshotFile> pinDocument_;
   QuickOutputMode quickOutputMode_ = QuickOutputMode::None;
   // E/A can temporarily replace automatic output with annotation, then

@@ -1,5 +1,5 @@
 import QtQuick
-import OmaCap
+import Turin
 
 // A labelled action: icon, label and its key, as on the timeline dock and the card.
 // `accent` fills it as the primary action; `solid` sits on an image, as the card's.

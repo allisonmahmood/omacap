@@ -10,7 +10,7 @@
 class QLocalServer;
 
 // The video process owns recording, the post-recording card and the video editor. Other
-// omacap processes talk to it over a local socket: one JSON object per line, and exactly
+// turin processes talk to it over a local socket: one JSON object per line, and exactly
 // one reply line per command.
 //
 // Commands:
@@ -29,13 +29,14 @@ class QLocalServer;
 // show it (a notification now would be recorded). A video process that is exiting closes a
 // command's connection without a reply; the caller then starts a video process of its own.
 
-// Per-session runtime directory for OmaCap's sockets, locks and markers (0700).
-// $OMACAP_RUNTIME_DIR overrides it, so tests never meet a running OmaCap.
-QString omacapRuntimeDir();
+// Per-session runtime directory for Turin's sockets, locks and markers (0700).
+// $OMACAP_RUNTIME_DIR overrides it, so tests never meet a running Turin. On macOS it is
+// empty when the directory cannot be made private (a symlink, someone else's).
+QString turinRuntimeDir();
 QString videoOwnerSocketPath();
 // Exists from the moment a recording is requested until its capture worker has exited, and
 // holds one decimal PID per line: the video process's, then the worker's once it runs. While
-// any process it lists is running, no other OmaCap surface may show (pins, previews, the
+// any process it lists is running, no other Turin surface may show (pins, previews, the
 // picker, notifications), so none ends up in a recording. The video process writes it whole
 // (written aside, then renamed over it); one listing only exited processes is left over from
 // a crash and means nothing.
@@ -45,7 +46,7 @@ QList<qint64> recordingMarkerPids();
 // Whether `pid` is running. One that has exited but not been reaped is not.
 bool processRunning(qint64 pid);
 
-// The desktop notifications OmaCap processes have shown since the last recording started, so it
+// The desktop notifications Turin processes have shown since the last recording started, so it
 // can take them down before it records. Under an exclusive flock(2) on the file, and only while
 // the marker lists no running process, a sender appends `?`, sends with
 // `omarchy-notification-send -p` within notificationSendMs, and appends the id that prints: a

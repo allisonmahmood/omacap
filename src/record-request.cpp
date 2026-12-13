@@ -16,7 +16,7 @@ QSize RecordRequest::nativeSize() const {
 QString RecordRequest::unsupported() const {
     // The stream is in the panel's orientation; cropping it is not supported yet.
     if (transform != 0)
-        return "OmaCap can't record rotated displays yet.";
+        return "Turin can't record rotated displays yet.";
     return {};
 }
 

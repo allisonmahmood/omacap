@@ -3,6 +3,7 @@
 
 #include "capture.hpp"
 #include "editor.hpp"
+#include "platform-traits.hpp"
 #include "stroke-smoothing.hpp"
 
 #include <QApplication>
@@ -199,7 +200,7 @@ bool runStrokeSmoothingSmoke(QApplication &application, QString &error) {
                              {195, 92}, {215, 72},  {235, 65}};
   QTest::keyClick(&editor, Qt::Key_F);
   if (!editor.statusForTest().contains(QStringLiteral("smoothing 3/6")) ||
-      !editor.statusForTest().contains(QStringLiteral("Alt+wheel"))) {
+      !editor.statusForTest().contains(platformKeyText(QStringLiteral("Alt+wheel")))) {
     error = QStringLiteral("Arming the pen did not show its smoothing control");
     return false;
   }

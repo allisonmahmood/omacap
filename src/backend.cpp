@@ -361,7 +361,7 @@ QString Backend::startRecording(const RecordRequest &request, bool synthetic) {
     if (const QString problem = request.unsupported(); !problem.isEmpty())
         return problem;
     if (!mayReplace())
-        return "OmaCap is busy.";
+        return "Turin is busy.";
     discard();
     newSession();
     hasMic = !request.mic.isEmpty();
@@ -372,7 +372,7 @@ QString Backend::startRecording(const RecordRequest &request, bool synthetic) {
     const QString videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     QDir().mkpath(videos);
     const QString name =
-        videos + "/omacap-" + QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
+        videos + "/turin-" + QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
     m_original = name + ".mkv";
     for (int i = 2; QFile::exists(m_original); ++i)
         m_original = name + QString("-%1.mkv").arg(i);
@@ -522,7 +522,7 @@ void Backend::prepare(QString path, bool captured) {
             }
             state.duration = dur;
             state.spans = {{0, dur}};
-            // OmaCap titles its capture tracks (see capture.py). In other files a second
+            // Turin titles its capture tracks (see capture.py). In other files a second
             // track may be another language or commentary, so only the first is used.
             if (!captured) {
                 hasCamera = false;
@@ -1129,7 +1129,7 @@ void Backend::startExport(QString path, bool gif, int w, int fps, int q) {
     ++workerRun;
     exportedEdit = state.json();
     pendingExport = path;
-    partialExport = QFileInfo(path).absolutePath() + "/.omacap-" +
+    partialExport = QFileInfo(path).absolutePath() + "/.turin-" +
                     QUuid::createUuid().toString(QUuid::WithoutBraces) + (gif ? ".gif" : ".mp4");
     runExporter({{"edit", state.json()},
                  {"screenStart", screenStart},

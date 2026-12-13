@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Renders a two-second edit with a blurred camera through `omacap --export`, the way the
+# Renders a two-second edit with a blurred camera through `turin --export`, the way the
 # editor's Export button does, and checks the file it writes.
 #
-#   tests/packaged-export.sh OMACAP DIR [gif]
+#   tests/packaged-export.sh TURIN DIR [gif]
 #
-# OMACAP is the binary to check (an installed or unpacked package, not the build tree's test
+# TURIN is the binary to check (an installed or unpacked package, not the build tree's test
 # runner) and DIR an empty directory for the job. The exporter needs an X display: Xvfb in CI,
 # Xwayland on a desktop. This covers what a package can get wrong without any test noticing:
 # its OpenGL context, the person model inside the binary, ONNX Runtime and FFmpeg.
 set -euo pipefail
-omacap=${1:?the omacap binary}
+turin=${1:?the turin binary}
 dir=${2:?an empty directory}
 kind=${3:-mp4}
 mkdir -p "$dir"
@@ -25,7 +25,7 @@ JSON
 rm -f "$dir/export.$kind"
 # The editor starts its exporter with exactly these.
 if ! QT_QPA_PLATFORM=offscreen QSG_RHI_BACKEND=opengl QT_QUICK_BACKEND=rhi \
-    timeout 180 "$omacap" --export "$dir/export.json" > "$dir/export.log" 2>&1; then
+    timeout 180 "$turin" --export "$dir/export.json" > "$dir/export.log" 2>&1; then
   cat "$dir/export.log" >&2
   echo "FAIL: the $kind export did not finish" >&2
   exit 1

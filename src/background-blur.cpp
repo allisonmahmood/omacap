@@ -45,7 +45,7 @@ struct BackgroundBlur::Model {
     Ort::Session session{nullptr};
     std::string input, output;
     Model() {
-        static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "omacap");
+        static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "turin");
         QFile file(":/models/person.onnx");
         if (!file.open(QIODevice::ReadOnly))
             throw std::runtime_error("The person model is missing");

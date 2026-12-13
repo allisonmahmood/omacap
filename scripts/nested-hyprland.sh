@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A hidden nested Hyprland for testing OmaCap's overlays without touching your session.
+# A hidden nested Hyprland for testing Turin's overlays without touching your session.
 #
 #   scripts/nested-hyprland.sh start STATE_DIR   # prints the env to export
 #   scripts/nested-hyprland.sh stop STATE_DIR
@@ -24,7 +24,7 @@ CONF
   instances() { ls "$XDG_RUNTIME_DIR/hypr" | sort; }
   before_display=$(displays)
   before_instance=$(instances)
-  hyprctl dispatch "hl.dsp.exec_cmd(\"env -u HYPRLAND_INSTANCE_SIGNATURE Hyprland --config $state/hyprland.lua > $state/hyprland.log 2>&1\", { workspace = \"special:omacaptest silent\", float = true, size = \"1600 1000\", render_unfocused = true })" >/dev/null
+  hyprctl dispatch "hl.dsp.exec_cmd(\"env -u HYPRLAND_INSTANCE_SIGNATURE Hyprland --config $state/hyprland.lua > $state/hyprland.log 2>&1\", { workspace = \"special:turintest silent\", float = true, size = \"1600 1000\", render_unfocused = true })" >/dev/null
   display='' instance=''
   for _ in $(seq 100); do
     display=$(comm -13 <(echo "$before_display") <(displays) | head -1)

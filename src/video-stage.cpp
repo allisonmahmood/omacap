@@ -31,11 +31,11 @@ void registerWindowRules(QObject *owner) {
     QObject::connect(hyprctl, &QProcess::finished, hyprctl, &QObject::deleteLater);
     QObject::connect(hyprctl, &QProcess::errorOccurred, hyprctl, &QObject::deleteLater);
     hyprctl->start("hyprctl",
-                   {"eval", "hl.window_rule({ name = \"omacap-editor\", match = { class = "
-                            "\"^omacap$\", title = \"^OmaCap$\" }, float = true, center = true, "
+                   {"eval", "hl.window_rule({ name = \"turin-editor\", match = { class = "
+                            "\"^turin$\", title = \"^Turin$\" }, float = true, center = true, "
                             "opacity = 1 })\n"
-                            "hl.window_rule({ name = \"omacap-choosers\", match = { class = "
-                            "\"^omacap$\", title = \"^(Choose background|Background "
+                            "hl.window_rule({ name = \"turin-choosers\", match = { class = "
+                            "\"^turin$\", title = \"^(Choose background|Background "
                             "color|Export recording)$\" }, float = true, center = true, "
                             "opacity = 1 })"});
 }
@@ -102,7 +102,7 @@ void VideoStage::phaseChanged() {
     if (phase == lastPhase)
         return;
     const QString was = std::exchange(lastPhase, phase);
-    // No OmaCap pixels may appear in a recording. A new recording also ends the offer to
+    // No Turin pixels may appear in a recording. A new recording also ends the offer to
     // recover an earlier edit, which stays recoverable.
     if (recordingPhase()) {
         hideSurfaces();
@@ -158,7 +158,7 @@ void VideoStage::showCard(const QString &kind) {
         }
         cardItem->setParent(this);
         cardHost = new QQuickWindow;
-        cardHost->setTitle("OmaCap card");
+        cardHost->setTitle("Turin card");
         cardHost->setColor(Qt::transparent);
         cardHost->installEventFilter(this);
         cardHost->resize(qCeil(cardItem->implicitWidth()), qCeil(cardItem->implicitHeight()));
@@ -168,7 +168,7 @@ void VideoStage::showCard(const QString &kind) {
             // A layer in the focused monitor's corner that never takes the keyboard on its
             // own; hovering or clicking it does.
             auto layer = LayerShellQt::Window::get(cardHost);
-            layer->setScope("omacap-card");
+            layer->setScope("turin-card");
             layer->setLayer(LayerShellQt::Window::LayerTop);
             layer->setAnchors({LayerShellQt::Window::AnchorBottom,
                                LayerShellQt::Window::AnchorRight});
@@ -246,7 +246,7 @@ void VideoStage::setWindowed(bool windowed) {
 void VideoStage::hostEditor() {
     destroyHost(editorHost);
     auto window = new QQuickWindow;
-    window->setTitle("OmaCap");
+    window->setTitle("Turin");
     window->setColor(Qt::transparent);
     window->installEventFilter(this);
     if (m_windowed) {
@@ -254,7 +254,7 @@ void VideoStage::hostEditor() {
         window->resize(1280, 850);
     } else if (onWayland()) {
         auto layer = LayerShellQt::Window::get(window);
-        layer->setScope("omacap");
+        layer->setScope("turin");
         layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setAnchors({LayerShellQt::Window::AnchorTop, LayerShellQt::Window::AnchorBottom,
                            LayerShellQt::Window::AnchorLeft, LayerShellQt::Window::AnchorRight});

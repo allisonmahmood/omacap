@@ -17,7 +17,7 @@ struct RecordChoices {
   bool operator==(const RecordChoices &) const = default;
 };
 
-/// The look last used in the editor, or OmaCap's: the Omarchy wallpaper with
+/// The look last used in the editor, or Turin's: the Omarchy wallpaper with
 /// its default padding, corners and shadow. The wallpaper id is always empty;
 /// each capture resolves the wallpaper it was taken under.
 [[nodiscard]] CaptureLook loadLastLook();
