@@ -10,6 +10,8 @@
 #include <array>
 #include <utility>
 
+/// Start with Patchy's Viewfinder palette, regardless of macOS appearance.
+inline constexpr bool kFollowDesktopTheme = false;
 /// Recording from the picker's record mode.
 inline constexpr bool kPlatformRecord = false;
 /// Scroll capture (S in the picker).

@@ -174,7 +174,7 @@ int snapMain(int argc, char **argv) {
   startupTimingMark("command line parsed");
   // After parsing: --help and --version exit() at once, which must not race
   // the theme loader's worker thread.
-  initializeChromeTheme();
+  initializeChromeTheme(chromeMode(), omarchyThemeDirectory());
 
   auto resolved = resolveCaptureRequest(parser);
   if (!resolved) {

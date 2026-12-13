@@ -22,7 +22,7 @@ Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screen
 - **Mark up screenshots.** Arrows, boxes, text, numbered steps, highlighter, spotlight, redaction, cut-out bands, OCR, scrolling capture and pins, all from Omasnap.
 - **Take the file anywhere.** MP4 or GIF at your chosen size and frame rate. No account, upload or project library.
 
-Turin uses a light palette by default. Launch with `TURIN_THEME=dark` for dark controls or `TURIN_THEME=system` to follow your Omarchy or macOS colours. On Mac, quit Turin before changing the setting. The theme only affects the controls. The examples below show the Omarchy palette.
+On Mac, Turin opens with Patchy’s light Viewfinder theme, shown above. On Omarchy, Turin follows your desktop theme as you change it. You can [choose your own colours](#appearance) on either platform.
 
 ## Install
 
@@ -193,8 +193,29 @@ This version targets short SDR demos on a 16:9 canvas. Zooms are manual, and rea
 
 - **Recordings**: `~/Videos/turin-<date>_<time>.mkv`. The card's export writes `~/Videos/Demo-<date>-<time>.mp4` (or `.gif`); the editor's goes where you choose.
 - **Screenshots**: `$OMARCHY_SCREENSHOT_DIR`, or `~/Pictures/Screenshots`.
-- **Settings**: optional, in `~/.config/omacap/omacap.conf`, for screenshots. It takes [Omasnap's keys](snap/README.md#configuration-optional) except `[background]`, and `OMACAP_SCREENSHOT_DIR` overrides the folder.
+- **Settings**: `~/Library/Application Support/omacap/omacap.conf` on Mac and `~/.config/omacap/omacap.conf` on Linux (under `$XDG_CONFIG_HOME` if set). Turin keeps the original directory name so existing settings still work. For screenshots, it takes [Omasnap's keys](snap/README.md#configuration-optional) except `[background]`, and `OMACAP_SCREENSHOT_DIR` overrides the folder.
 - **State**: the last look, your recording devices, recent shots and backdrop pictures, in `~/.local/state/omacap/`.
+
+### Appearance
+
+To override the default, add this section to `omacap.conf` and restart Turin. On Mac, quit Turin from the menu bar first.
+
+```ini
+[appearance]
+theme = dark
+```
+
+Choose `light` or `dark` for Patchy’s Viewfinder palettes, `system` to follow Omarchy or macOS, or `custom` for your own colours. Remove the setting to restore the platform default. For a single launch, `TURIN_THEME` takes precedence over the file.
+
+For `custom`, create an `appearance` folder next to `omacap.conf` and save your palette in `appearance/colors.toml`.
+
+```toml
+background = "#15130f"
+foreground = "#f3eedf"
+accent = "#91dd5a"
+```
+
+Turin reloads palette edits while running. An optional `appearance/shell.toml` can refine the controls with Omarchy’s `[popups]`, `[controls]` and `[tooltip]` settings. These colours affect the interface only. Your capture backdrop, annotations and exports stay the same.
 
 ## Development
 

@@ -228,10 +228,15 @@ Edit the Viewfinder colours, outline weight and shadow offset in
 [`ChromeTheme`](../snap/src/chrome-theme.hpp). The screenshot editor and recording
 controls use `drawChromePanel`. The video editor reads the same values through
 [`Theme`](../src/theme.h) and [`ChromePanel.qml`](../qml/ChromePanel.qml).
-`TURIN_THEME=dark` selects the dark palette. `TURIN_THEME=system` follows Omarchy or
-the Mac appearance bridge live. An explicit `OMACAP_THEME_ROOT` also selects a live
-palette on Linux. Keep these colours separate from `CaptureLook` and video edits,
-which determine the pixels in an export.
+
+At launch, [`chromeMode()`](../snap/src/chrome-theme.cpp) reads `TURIN_THEME`,
+then the [appearance setting](../README.md#appearance). The platform default
+is Patchy’s light Viewfinder on macOS and the live Omarchy theme on Linux.
+On Linux, `OMACAP_THEME_ROOT` redirects the Omarchy directory for tests.
+Only `system` starts the macOS appearance bridge. The bridge writes its
+palette under `theme/`, separate from the user’s `appearance/` directory.
+Both `system` and `custom` watch for palette changes. Keep these colours
+separate from `CaptureLook` and video edits, which determine export pixels.
 
 [`packaging/turin.svg`](../packaging/turin.svg) supplies the desktop icon. The Mac
 build generates the Finder icon and permission window artwork from it. The menu

@@ -73,19 +73,18 @@ struct ChromeTheme {
 /// `$OMACAP_THEME_ROOT` (tests point it at a fixture), else
 /// `$XDG_STATE_HOME/omarchy/current`, else `~/.config/omarchy/current`.
 [[nodiscard]] QString omarchyCurrentDirectory();
-/// Follow a live desktop palette only when requested. An explicit Linux
-/// theme root also selects it, including in integration tests.
-[[nodiscard]] bool useSystemChrome();
-[[nodiscard]] QString chromeThemeDirectory();
+/// A launch-time choice. Only System and Custom watch files after startup.
+enum class ChromeMode { System, Light, Dark, Custom };
+[[nodiscard]] ChromeMode chromeMode();
+[[nodiscard]] QString omarchyThemeDirectory();
 // Disk reads and parsing belong on a worker, never in a paint/input handler.
 [[nodiscard]] ChromeTheme loadChromeTheme(const QString &directory);
 /// Shared paint values. No file access or initialization in the paint path.
 [[nodiscard]] const ChromeTheme &chromeTheme();
 [[nodiscard]] QColor chromeAlpha(QColor color, int alpha);
 /// Called once by main; workers load the palette and watch live theme changes.
-/// An explicit directory also allows isolated theme integration tests. An
-/// empty one is no theme: the built-in colours, nothing read or watched.
-void initializeChromeTheme(const QString &directory = chromeThemeDirectory());
+/// Only System uses systemDirectory. On Mac the bridge validates it first.
+void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory = {});
 /// Ends initializeChromeTheme(): the directory is no longer read or watched,
 /// and the chrome, open windows included, is back on its built-in colours.
 /// For a theme directory that can no longer be trusted (macOS's theme
@@ -95,8 +94,8 @@ void resetChromeTheme();
 class ChromeThemeWatcher final : public QObject {
   Q_OBJECT
 public:
-  explicit ChromeThemeWatcher(const QString &directory,
-                              QObject *parent = nullptr);
+  ChromeThemeWatcher(ChromeMode mode, const QString &systemDirectory,
+                     QObject *parent = nullptr);
   [[nodiscard]] const ChromeTheme &theme() const { return theme_; }
 
 signals:

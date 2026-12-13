@@ -2,6 +2,7 @@
 #include "capture.hpp"
 #include "chrome-theme.hpp"
 #include "editor.hpp"
+#include "output-config.hpp"
 #include "pin-interaction-smoke.hpp"
 
 #include <QApplication>
@@ -11,6 +12,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -53,33 +55,49 @@ bool closeColor(const QColor &a, const QColor &b) {
 } // namespace
 
 bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
+  const QTemporaryDir root;
+  if (!root.isValid()) {
+    error = QStringLiteral("Could not create theme fixtures");
+    return false;
+  }
   const auto previous = qgetenv("TURIN_THEME");
+  const auto configHome = qgetenv("XDG_CONFIG_HOME");
+  const auto themeRoot = qgetenv("OMACAP_THEME_ROOT");
   const auto restore = qScopeGuard([&] {
     if (previous.isNull())
       qunsetenv("TURIN_THEME");
     else
       qputenv("TURIN_THEME", previous);
+    qputenv("XDG_CONFIG_HOME", configHome);
+    qputenv("OMACAP_THEME_ROOT", themeRoot);
   });
-  // Built-in palettes must be ready on the first frame, before any file
-  // watcher or worker has had a chance to run.
-  qputenv("TURIN_THEME", "dark");
-  const ChromeThemeWatcher night{QString()};
   qunsetenv("TURIN_THEME");
-  const ChromeThemeWatcher day{QString()};
-  if (day.theme().surface.lightness() <= day.theme().foreground.lightness() ||
+  qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+  qputenv("OMACAP_THEME_ROOT", root.filePath(QStringLiteral("current")).toUtf8());
+  const QString themeDir = omarchyThemeDirectory();
+  const QString config = defaultConfigPath();
+  const QDir settings = QFileInfo(config).dir();
+  if (chromeMode() != ChromeMode::System ||
+      themeDir != root.filePath(QStringLiteral("current/theme")) ||
+      !QDir().mkpath(themeDir) || !settings.mkpath(QStringLiteral("appearance")) ||
+      !writeFile(config, "[appearance]\ntheme = light\n")) {
+    error = QStringLiteral("Linux should follow Omarchy by default");
+    return false;
+  }
+  // The launch override wins over the file. Both built-ins are ready on
+  // the first frame, before the theme worker can run.
+  qputenv("TURIN_THEME", "dark");
+  const ChromeThemeWatcher night{chromeMode(), themeDir};
+  qunsetenv("TURIN_THEME");
+  const ChromeThemeWatcher day{chromeMode(), themeDir};
+  if (chromeMode() != ChromeMode::Light ||
+      day.theme().surface.lightness() <= day.theme().foreground.lightness() ||
       night.theme().surface.lightness() >= night.theme().foreground.lightness() ||
       day.theme().primary == day.theme().tool ||
       night.theme().primary != day.theme().primary) {
     error = QStringLiteral("Viewfinder lost its light/dark or action contrast");
     return false;
   }
-  const QTemporaryDir root;
-  if (!root.isValid()) {
-    error = QStringLiteral("Could not create theme fixtures");
-    return false;
-  }
-  const QString themeDir = root.filePath(QStringLiteral("current/theme"));
-  QDir().mkpath(themeDir);
   const QString colors = QDir(themeDir).filePath(QStringLiteral("colors.toml"));
   const QString shell = QDir(themeDir).filePath(QStringLiteral("shell.toml"));
   const QByteArray dark =
@@ -102,11 +120,31 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
         QStringLiteral("A colors-only theme did not supply the chrome palette");
     return false;
   }
+  {
+    const QString palette = settings.filePath(QStringLiteral("appearance/colors.toml"));
+    if (!writeFile(config, "[appearance]\ntheme = custom\n") ||
+        !writeFile(palette, light)) {
+      error = QStringLiteral("Could not write custom palette");
+      return false;
+    }
+    const ChromeThemeWatcher custom{chromeMode(), themeDir};
+    if (!waitFor([&] { return custom.theme().surface == QColor("#f7f0e5"); }) ||
+        loadChromeTheme(themeDir) != simple || !writeFile(palette, dark) ||
+        !waitFor([&] { return custom.theme() == simple; })) {
+      error = QStringLiteral("Custom palette did not reload independently of Omarchy");
+      return false;
+    }
+  }
+  if (!writeFile(config, "[appearance]\ntheme = typo\n") ||
+      chromeMode() != ChromeMode::System || !QFile::remove(config)) {
+    error = QStringLiteral("Unknown appearance did not use the platform default");
+    return false;
+  }
   const QByteArray overrides =
       "[hyprland]\nactive-border = 'rgba(11223380) rgb(445566) 45deg'\n"
       "[popups]\nbackground = 'background' # palette reference\n"
       "text = 'foreground'\nborder = 'hyprland.active-border'\nborder-alpha = "
-      "0.5\n"
+      "0.5\nborder-width = 2\n"
       "[controls]\nnormal-color = 'foreground'\nnormal-fill-alpha = 0\n"
       "hover-cursor-fill-alpha = 1\nselected-fill-alpha = 0.5\n"
       "[tooltip]\nbackground = '#aabbcc80'\nbackground-alpha = 0.5\n"
@@ -117,7 +155,7 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
   }
   const ChromeTheme overridden = loadChromeTheme(themeDir);
   const auto stops = overridden.activeBorder.brush(QRectF(0, 0, 100, 80));
-  if (overridden.button != overridden.surface ||
+  if (overridden.outline != 2 || overridden.button != overridden.surface ||
       overridden.buttonHover != overridden.foreground ||
       overridden.activeBorder.colors.size() != 2 ||
       overridden.activeBorder.colors[0].rgba() !=
@@ -161,7 +199,7 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
         });
     const QString elsewhere = QDir::currentPath();
     QDir::setCurrent(themeDir);
-    const ChromeThemeWatcher none{QString()};
+    const ChromeThemeWatcher none{ChromeMode::System, QString()};
     QTest::qWait(150);
     QDir::setCurrent(elsewhere);
     qInstallMessageHandler(handler);
@@ -175,7 +213,7 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
   }
 
   // Main starts this loader once. UI paint calls only read its completed value.
-  initializeChromeTheme(themeDir);
+  initializeChromeTheme(chromeMode(), omarchyThemeDirectory());
   if (!waitFor([&] { return chromeTheme() == simple; })) {
     error =
         QStringLiteral("The asynchronous initial theme load did not finish");

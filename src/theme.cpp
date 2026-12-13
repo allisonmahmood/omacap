@@ -4,7 +4,7 @@
 #include <QFileInfo>
 
 Theme::Theme(QObject *parent)
-    : QObject(parent), root(omarchyCurrentDirectory()), watcher(chromeThemeDirectory()) {
+    : QObject(parent), root(omarchyCurrentDirectory()), watcher(chromeMode(), omarchyThemeDirectory()) {
     const auto apply = [this] {
         // Choosers are Qt widget dialogs; style them as Omasnap styles its file chooser.
         if (auto app = qobject_cast<QApplication *>(QCoreApplication::instance())) {

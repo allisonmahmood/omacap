@@ -114,7 +114,7 @@ RecordingChrome::RecordingChrome(const RecordRequest &request, const QString &st
     for (QScreen *screen : QGuiApplication::screens())
         monitors.append({screen->name(), screen->geometry()});
     layout = layoutRecording(request, monitors, hudSize, countdownSize);
-    theme = std::make_unique<ChromeThemeWatcher>(chromeThemeDirectory());
+    theme = std::make_unique<ChromeThemeWatcher>(chromeMode(), omarchyThemeDirectory());
     connect(theme.get(), &ChromeThemeWatcher::changed, this, [this] {
         for (auto &surface : surfaces)
             surface->update();

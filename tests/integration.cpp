@@ -92,6 +92,7 @@ class Integration : public QObject {
         QImage wallpaper(1280, 720, QImage::Format_RGB32);
         wallpaper.fill(QColor("#223344"));
         QVERIFY(wallpaper.save(themeRoot.path() + "/background", "PNG"));
+        qunsetenv("TURIN_THEME");
         qputenv("OMACAP_THEME_ROOT", themeRoot.path().toUtf8());
     }
     void unfinishedRecording() {
