@@ -47,6 +47,15 @@ Match the change to its row and run the proof before calling it done. CI runs th
 
 `Turin.app` is the screenshot side alone, for Apple silicon on macOS 15 or later. It builds against official Qt for macOS (aqtinstall), never Homebrew's: Homebrew Qt links Homebrew's ICU and glib, which no other Mac has, and `build.sh` refuses it.
 
+From a checkout on Apple silicon, install the Xcode command line tools, CMake, Ninja and the official Qt macOS kit. The [macOS workflow](../.github/workflows/macos.yml) pins the Qt version and shows how to install the kit with `aqtinstall`. If it lives outside the default search paths, point `OMACAP_QT_DIR` at the kit’s `macos` directory.
+
+```sh
+./scripts/macos/package.sh
+(cd dist && shasum -a 256 -c "Turin-$(cat ../VERSION)-arm64.dmg.sha256")
+```
+
+Open the matching disk image in `dist/` for the live checks below. For an edit that only needs the build and offscreen tests, run `./scripts/macos/build.sh`.
+
 | Run | Proves |
 | --- | --- |
 | `scripts/macos/build.sh` | `Turin.app` and `turin-mac-tests` build into `build-macos/` for arm64 and macOS 15, and the tests pass (`ctest` fails if it finds none). Qt comes from `$OMACAP_QT_DIR`, `$CMAKE_PREFIX_PATH`, or the newest `~/omacap-deps/Qt/*/macos`. |
@@ -69,7 +78,12 @@ Everything above runs headless, on the offscreen platform plugin: it proves the 
 
 1. Opens the image, drags Turin to Applications, and opens it from there.
 2. Grants Screen Recording in System Settings, Privacy & Security, then quits and reopens Turin.
-3. Takes a region screenshot from the menu bar, annotates it, copies it and saves it, and opens the saved file.
+3. Presses the capture shortcut (`⌥⇧4` by default), presses Esc to dismiss the picker, then starts another capture from the menu bar.
+4. Captures a region, opens its preview, adds an annotation, copies and saves it, then opens the saved file.
+
+### Appearance checks
+
+With isolated settings, confirm that a fresh Mac launch uses the light Viewfinder palette and that Omarchy follows its current theme. Test a [custom palette](../README.md#appearance) by editing its colours while the editor is open. The controls should update without moving annotations or changing the exported PNG. Use a generated image for documentation screenshots. Take recording and picker examples only inside the nested desktop described above.
 
 ### Signing and moving the app
 

@@ -1,7 +1,8 @@
 # Omasnap
 
 > Upstream's README, kept as the reference for Omasnap's behaviour. Turin's
-> changes (its identity, look, record mode) are listed in [VENDORED.md](VENDORED.md).
+> [screenshot guide](../README.md#take-a-screenshot) covers macOS and Omarchy.
+> See [VENDORED.md](VENDORED.md) for platform differences and configuration.
 
 See the [changelog](CHANGELOG.md) for release highlights and unreleased changes.
 
@@ -16,7 +17,7 @@ The preview fades after 10 seconds of idle time. Hovering and unfinished actions
 pause its countdown. The pin button, `Ctrl+P`, `T` while hovered, or dragging the
 preview keeps it on screen.
 
-[![Looping Omasnap demonstration](assets/omasnap.gif)](assets/omasnap.mp4)
+[Omasnap demonstration in the upstream repository](https://github.com/omacom/omasnap/tree/6771b19de8bcead2b17c16b49f1a8a97445dd8e3/assets)
 
 ## Features
 

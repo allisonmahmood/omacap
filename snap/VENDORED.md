@@ -12,7 +12,7 @@ icons their ISC licence (`assets/`).
 
 ## What Turin changed
 
-Turin runs beside a system Omasnap, so nothing runtime-visible is shared with it:
+On Omarchy, Turin runs alongside the system Omasnap. They keep separate settings, runtime files and history. Turin retains the `omacap` directories from earlier installations. See [macOS](#macos) for Mac paths.
 
 | | Omasnap | Turin |
 | --- | --- | --- |
@@ -20,10 +20,17 @@ Turin runs beside a system Omasnap, so nothing runtime-visible is shared with it
 | Runtime files (snapshots, pins, handoffs, region memory) | `$XDG_RUNTIME_DIR/omasnap/` | `turinRuntimeDir()/snap/` |
 | Capture instance lock | `…/omasnap.instance` | `turinRuntimeDir()/snap/capture.lock` |
 | Recents | `~/.local/state/omasnap/recent` | `~/.local/state/omacap/recent` |
-| Config | `~/.config/omasnap/omasnap.conf` | `~/.config/omacap/omacap.conf` (same keys) |
+| Config | `~/.config/omasnap/omasnap.conf` | `~/.config/omacap/omacap.conf` ([settings](../README.md#files-and-settings)) |
 | Environment | `OMASNAP_*` | `OMACAP_*`; `OMARCHY_SCREENSHOT_DIR` is honoured after `[output] directory` |
 | Default filename | `screenshot-{date}_{time}-{app}` | `turin-{date}_{time}-{app}` |
 | Self-spawns, notification "Click to edit" | `omasnap` | this executable |
+
+### Interface themes
+
+The picker, editor, pins and recording controls share [`ChromeTheme`](src/chrome-theme.hpp).
+Turin follows the active Omarchy theme on Linux and starts with Patchy’s light
+Viewfinder palette on Mac. [Appearance settings](../README.md#appearance) change
+the interface independently of the look applied to screenshots.
 
 ### Turin's look
 
@@ -100,6 +107,11 @@ exports and spotlight sampling cannot disagree.
 
 ### macOS
 
+The [menu bar app](../macos/app/app-host.mm) hosts the shared editor. The
+Mac platform layer uses [ScreenCaptureKit](src/platform/macos/capture-macos.mm)
+for screenshots and [Vision](src/platform/macos/ocr-macos.mm) for text
+recognition. See [verification on a Mac](../docs/verifying.md#on-a-mac).
+
 Omasnap is Hyprland-only; Turin also builds this directory for macOS, as `Turin.app`
 (`../macos/`). `TURIN_PLATFORM` picks `src/platform/hyprland` or `src/platform/macos`
 at link time. Shared code has no `#ifdef`: it branches only on the constants in each
@@ -108,7 +120,7 @@ macOS.
 
 - Scroll capture and record mode are Linux's; the command line refuses them on macOS.
 - State, recents, backdrops and the config live in `~/Library/Application Support/omacap/`
-  (`OMACAP_STATE_DIR` overrides it), runtime files in `~/Library/Caches/omacap/run/`
+  (`OMACAP_STATE_DIR` replaces the Application Support parent), runtime files in `~/Library/Caches/omacap/run/`
   (`OMACAP_RUNTIME_DIR`). Nothing goes in `~/Library/Preferences`.
 - libdeflate is built in (CMake fetches 1.27).
 - Key hints read as macOS writes them: Ctrl+Shift+S is ⌘⇧S.

@@ -2,50 +2,45 @@
 
 *by Patchy*
 
-Screenshots for macOS and Omarchy. Screen recording and video editing on Omarchy.
+Take a screenshot on macOS or Omarchy. Click a window or drag a region and Turin copies it with your last frame, backdrop and shadow. Press `E` in the picker to annotate before copying.
 
-Press a key and pick an area. A screenshot is copied the moment you click, already framed like your last one. A recording gets a short editor: trim it, give it a background, padding and smooth zooms, and export an MP4 or GIF for a demo, tutorial or product update. Everything stays on your computer.
+On Omarchy you can also capture a scrolling page or record a demo, trim it, add zooms and export an MP4 or GIF. Everything stays on your computer.
 
-Turin is built on [Omasnap](https://github.com/omacom/omasnap), Omarchy's screenshot tool, so its picker, annotation tools, pins and keys work the same way here.
-
-[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [MIT license](https://github.com/allisonmahmood/turin/blob/main/LICENSE)
+[Install](#install) · [Screenshots](#take-a-screenshot) · [Recordings](#record-your-screen) · [Appearance](#appearance) · [MIT license](LICENSE)
 
 ![Turin’s screenshot editor with the Frame panel open and an arrow pointing to a lakeside cabin](docs/images/viewfinder.webp)
 
-## A short edit, then you're done
-
-- **One picker for both.** The screen freezes: drag an area, click a window, or click empty space for the whole monitor. `V` switches between a screenshot and a recording.
-- **Make it look right.** A backdrop (your Omarchy wallpaper by default), padding, rounded corners, a shadow and optional window transparency. New screenshots start with the look you used last.
-- **Keep the useful parts.** Trim the ends, split and delete mistakes in the middle, and undo when you change your mind.
-- **Zoom on purpose.** Add a zoom at the playhead and aim it on the preview. Turin pans smoothly between zooms.
-- **Include yourself when you want.** Record your microphone, desktop audio and camera. Place the camera, choose a rectangle or circle, blur the room behind you, and mute either audio track.
-- **Mark up screenshots.** Arrows, boxes, text, numbered steps, highlighter, spotlight, redaction, cut-out bands, OCR, scrolling capture and pins, all from Omasnap.
-- **Take the file anywhere.** MP4 or GIF at your chosen size and frame rate. No account, upload or project library.
-
-On Mac, Turin opens with Patchy’s light Viewfinder theme, shown above. On Omarchy, Turin follows your desktop theme as you change it. You can [choose your own colours](#appearance) on either platform.
+The screenshot editor above uses Patchy’s light Viewfinder theme, the Mac default. On Omarchy, Turin follows your desktop theme as you change it. You can [choose your own colours](#appearance) on either platform.
 
 ## Install
 
 ### macOS
 
-On Apple silicon with macOS 15 or later, open the Turin disk image and drag **Turin** into Applications. Quit OmaCap first if it's running. Open Turin and press **⌥⇧4** to take a screenshot. Allow screen recording in System Settings when prompted. See [building and signing on macOS](docs/verifying.md#on-a-mac) for local builds.
+Turin runs on Apple silicon with macOS 15 or later. The Mac app includes screenshots, annotations, text recognition and pins. Scrolling capture and video tools are available on Omarchy.
+
+1. [Build the disk image](docs/verifying.md#on-a-mac) or get the `turin-macos-arm64` artifact from a successful [macOS workflow run](https://github.com/allisonmahmood/turin/actions/workflows/macos.yml) for the revision you want. These are development builds. See [signing and moving the app](docs/verifying.md#signing-and-moving-the-app) before opening one.
+2. Quit OmaCap or a previous copy of Turin. Open the disk image, drag **Turin** to **Applications** and launch it.
+3. Allow Screen Recording when prompted, then quit and reopen Turin. Press **⌥⇧4** or choose **Capture Screenshot** from the menu bar. Press **Esc** to cancel.
+
+Use **Shortcut** in the menu bar to change the capture key. To update, quit Turin and replace it in Applications. A new ad hoc build may ask for permission again.
 
 ### Omarchy
 
-Download the x86_64 `.pkg.tar.zst` file and `SHA256SUMS` from the [latest GitHub release](https://github.com/allisonmahmood/turin/releases/latest). In the download directory, verify and install the package:
+For the version shown here, [build from source](#build-from-source). The **v0.2.2** release still ships as OmaCap. If you already have a clone, update its remote with `git remote set-url origin https://github.com/allisonmahmood/turin.git` or use `git@github.com:allisonmahmood/turin.git` for SSH.
+
+For [releases](https://github.com/allisonmahmood/turin/releases) with a `turin-*.pkg.tar.zst` asset, download the x86_64 package and its matching `SHA256SUMS` to an empty directory. Run these commands there.
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS
-sudo pacman -U ./turin-*.pkg.tar.zst
+sha256sum --check --ignore-missing SHA256SUMS && sudo pacman -U ./turin-*.pkg.tar.zst
 ```
 
-Keep only the package version you want to install in that directory. Pacman installs its dependencies. Release binaries target current Omarchy stable on x86_64. Update Omarchy through its normal update menu before installing a new Turin release.
+Release packages target Omarchy stable on x86_64. Update Omarchy through its normal update menu before installing a new release.
 
 Open **Turin** from your application launcher to take a screenshot; its **Record screen** action runs `turin --record`. To open a recording or screenshot you already have, run `turin /path/to/video.mp4` or `turin /path/to/shot.png`.
 
 Upgrading from OmaCap? Accept pacman's offer to remove the old package. Turin keeps your settings and recent captures. Existing keybindings that run `omacap` keep working.
 
-For updates, download and install the newer package using the same steps. GitHub releases do not update through Omarchy or `yay`; you can subscribe with **Watch > Custom > Releases** on this repository. AUR distribution is not available yet. Uninstall with `sudo pacman -R turin`.
+To update a source build, pull the latest changes and rerun `./scripts/package.sh -si`. For a downloaded package, install the new version with the same steps. Updates are manual. You can subscribe through **Watch > Custom > Releases** on GitHub. Uninstall with `sudo pacman -R turin`.
 
 ### Bind keys
 
@@ -56,11 +51,11 @@ o.bind("SHIFT + PRINT", "Turin screenshot", "turin")
 o.bind("ALT + SHIFT + PRINT", "Turin record", "turin --record")
 ```
 
-Each key toggles. The screenshot key closes an open picker, and the record key stops a recording. Keep "Turin" and "record" in the record binding's description: the countdown finds the key by its description and tells you how to stop.
+Each key toggles. The screenshot key closes an open picker, and the record key stops a recording. Keep "Turin" and "record" in the record binding's description so the countdown can show the stop shortcut.
 
 ### Build from source
 
-On current Omarchy, with Arch's `base-devel` and `git` installed:
+On x86_64 Omarchy, install Arch’s `base-devel` and `git`, then run the following commands.
 
 ```sh
 git clone https://github.com/allisonmahmood/turin.git
@@ -72,23 +67,30 @@ This builds the committed checkout and installs its dependencies. Turin targets 
 
 ## Take a screenshot
 
-![Turin's screenshot editor: a dashboard on a forest backdrop with a box and arrow on the Deploy button, a text label, numbered steps, a highlighted log line and a redacted API key; the Frame popover is open](docs/images/screenshot.webp)
+![The screenshot editor in Omarchy’s Patchy theme with a curved arrow, a text label and a rectangle around Save trail](docs/images/screenshot.webp)
 
-*The real screenshot editor, shown with a generated dashboard.*
+*The shared editor with the Patchy theme for Omarchy. The trail guide is a generated example.*
 
-Run `turin`, or press your screenshot key. The screen freezes under the picker: drag an area, click a window, or click empty space for the whole monitor. It opens on the focused monitor; move the pointer to another one and it follows, until you start picking. The shot is copied and saved straight away, wearing the look you used last, and a preview appears in the corner. Hover it to edit, copy, pin or drag out the file. It fades after 10 seconds unless you pin it.
+On **Mac**, press `⌥⇧4`. On **Omarchy**, run `turin` or use your [screenshot key](#bind-keys). The screen freezes. Drag a region, click a window or click empty space for the whole monitor. Move the pointer to another monitor before selecting to capture it instead.
 
-Press `E` in the picker to open the editor instead. `Tab` cycles the area's shape (free, square, 3:4, 16:9), `R` brings back the last area, and `S` captures a scrolling region and stitches it into one tall image. The stack on the right edge holds your last five shots; click one to reopen it with its marks still editable.
+By default, Turin copies and saves the shot. Hover over the corner preview to edit, copy, pin or drag it into another app. It fades after ten seconds unless you pin it.
 
-`turin shot.png` opens an image you already have, and `turin --clipboard` opens the one on the clipboard. Turin edits its own copy, so the original never changes.
+- Press `E` before selecting to edit the screenshot before it goes to the clipboard.
+- Press `Tab` to cycle through free, square, 4:3 and 16:9 regions. Press `R` to reuse your last area.
+- Click a recent shot on the right to reopen it with its annotations. The stack holds the last five shots.
+- On Omarchy, press `S` in the picker for a stitched scrolling screenshot.
+
+To edit an existing image on Mac, choose **Open Image…** or **Edit Clipboard Image** from the menu bar. On Omarchy, use `turin shot.png` or `turin --clipboard`. Turin edits a copy.
 
 ### Style and annotate
 
 The editor draws over your desktop. `W` moves it into a normal window and back. The look lives in three toolbar popovers:
 
-- **Backdrop**: your Omarchy wallpaper, Omasnap's slate and gradients, a colour, an image, or off. `B` cycles through them.
+- **Backdrop**: your desktop wallpaper, Omasnap's slate and gradients, a colour, an image, or off. `B` cycles through them.
 - **Frame**: padding, corners and shadow (`Shift+B` toggles the shadow), and the canvas. **Auto** fits the shot plus its padding; **16:9**, **4:3** and **1:1** suit posts.
 - **Glass**: the window opaque, light (96%) or a custom opacity, so the backdrop shows through.
+
+On Mac, use `⌘` wherever the tables say `Ctrl`. Press `?` for the shortcuts available in the current view.
 
 | Key | Tool |
 | --- | --- |
@@ -114,21 +116,23 @@ The editor draws over your desktop. `W` moves it into a normal window and back. 
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Esc | Close; the shot stays in the stack on the right |
 
-Screenshots are saved as `turin-<date>_<time>-<app>.png` in `$OMARCHY_SCREENSHOT_DIR`, or `~/Pictures/Screenshots`. The picker and editor list their keys in a card at the bottom left, folded until you press `?` or click it. [Omasnap's README](snap/README.md#controls) lists every key and modifier.
+Screenshots are saved as `turin-<date>_<time>-<app>.png` in `$OMARCHY_SCREENSHOT_DIR`, or `~/Pictures/Screenshots`. See [Files and settings](#files-and-settings) to change the destination.
 
 ## Record your screen
+
+Recording and video editing require Omarchy. The walkthrough below uses the light Viewfinder palette.
 
 ### 1. Pick an area
 
 Run `turin --record`, press your record key, or press `V` in the screenshot picker. Drag an area, click a window, or click empty space for the whole monitor. A bar appears beside it: click your microphone, camera and desktop audio, or press `M`, `C` and `D`. Turin remembers them. Press Enter or click **Record**.
 
-![The picker in record mode: a terminal window picked, with a bar below it for the microphone, camera, desktop audio and Record](docs/images/record.webp)
+![The trail guide selected in record mode with microphone, camera, desktop audio and Record controls below it](docs/images/record.webp)
 
 ### 2. Record
 
 A three-second countdown runs over the area, then recording starts. Press your record key again to stop.
 
-![The countdown over the picked terminal, naming the key that stops it, with a dashed outline and a timer outside the area](docs/images/recording.webp)
+![The countdown over the trail guide, with the timer and stop button outside the dashed recording boundary](docs/images/recording.webp)
 
 Nothing of Turin ends up in the file. The recording is cropped to the area as it is captured, and the outline and timer sit outside it, or on another monitor. When you record a whole monitor and have no other, they aren't shown.
 
@@ -138,7 +142,7 @@ The first time you record each monitor, Hyprland's screen-share picker asks what
 
 When you stop, a card with the first frame appears in the corner. It doesn't take the keyboard until you hover it.
 
-<img src="docs/images/card.webp" alt="The card in the screen's corner after a recording, hovered, with Edit and Export" width="480">
+<img src="docs/images/card.webp" alt="The card in the screen's corner after a recording, hovered, with Edit and Export" width="314">
 
 | Key | On the card |
 | --- | --- |
@@ -151,7 +155,7 @@ The card fades after 10 seconds unless you hover it, keep it or export. The reco
 
 ### 4. Edit
 
-![Turin's video editor over a dimmed desktop: a terminal demo on a forest backdrop at 87% opacity, the transparency popover open and a zoom on the timeline](docs/images/studio.webp)
+![The video editor showing the trail guide on a green backdrop with the Frame controls open above the timeline](docs/images/studio.webp)
 
 The editor draws over your desktop like the screenshot editor; `W` moves it into a window and Turin remembers which you prefer. The toolbar holds undo and redo, the look (backdrop, frame, glass, camera), the tools (select, crop, zoom, cut), and export and close.
 
@@ -160,7 +164,7 @@ The editor draws over your desktop like the screenshot editor; `W` moves it into
 - **Trim and cut.** Drag across a lane to select a range, then **Keep range** or **Delete**. `S` splits at the playhead. The cut tool (`C`) splits a track where you click; `V` returns to select. Click a clip and press Delete to remove it. The microphone and speaker buttons mute either track.
 - **Zoom.** Press `Z`, or click an empty part of the Zooms lane. Select a zoom and the preview lights the area it zooms to: drag it to aim, and use the wheel or a corner to change the amount. Drag the zoom on the timeline, or its ends, to time it. Touching zooms move straight from one target to the next.
 
-![Aiming a zoom: the lit area over the terminal's first lines, with its amount and the zoom selected on the timeline](docs/images/zoom.webp)
+![The zoom target over the lake and cabin, with its duration selected on the Zooms lane](docs/images/zoom.webp)
 
 ### 5. Export
 
@@ -191,10 +195,10 @@ This version targets short SDR demos on a 16:9 canvas. Zooms are manual, and rea
 
 ## Files and settings
 
-- **Recordings**: `~/Videos/turin-<date>_<time>.mkv`. The card's export writes `~/Videos/Demo-<date>-<time>.mp4` (or `.gif`); the editor's goes where you choose.
-- **Screenshots**: `$OMARCHY_SCREENSHOT_DIR`, or `~/Pictures/Screenshots`.
-- **Settings**: `~/Library/Application Support/omacap/omacap.conf` on Mac and `~/.config/omacap/omacap.conf` on Linux (under `$XDG_CONFIG_HOME` if set). Turin keeps the original directory name so existing settings still work. For screenshots, it takes [Omasnap's keys](snap/README.md#configuration-optional) except `[background]`, and `OMACAP_SCREENSHOT_DIR` overrides the folder.
-- **State**: the last look, your recording devices, recent shots and backdrop pictures, in `~/.local/state/omacap/`.
+- **Screenshots** go to `~/Pictures/Screenshots` by default. Turin checks `OMACAP_SCREENSHOT_DIR` first, then `directory` in the config’s `[output]` section, then `OMARCHY_SCREENSHOT_DIR`.
+- **Recordings** stay in `~/Videos/`. The card exports there too. In the editor you choose the destination.
+- **Settings** live in `~/Library/Application Support/omacap/omacap.conf` on Mac and `~/.config/omacap/omacap.conf` on Linux (under `$XDG_CONFIG_HOME` if set). Turin keeps the original directory name so existing settings still work. See the [screenshot settings](snap/README.md#configuration-optional) for output and palette options. Turin replaces Omasnap’s `[background]` section with the editor’s backdrop controls.
+- **Recents, saved looks and backdrop pictures** live beside the settings file on Mac and in `~/.local/state/omacap/` on Linux.
 
 ### Appearance
 
@@ -219,7 +223,14 @@ Turin reloads palette edits while running. An optional `appearance/shell.toml` c
 
 ## Development
 
-C++20 and Qt 6, built with CMake and Ninja. `snap/` is the Omasnap-derived capture side: the picker, screenshot editor, previews and pins. `src/` and `qml/` are the video side: recording, the card, the video editor and exports. Python and GStreamer capture through the screen-cast portal; system FFmpeg encodes exports; Tesseract reads text. See [how Turin fits together](docs/architecture.md), [what Turin changed in Omasnap](snap/VENDORED.md), and [the package recipe](packaging/PKGBUILD.in) for dependencies.
+Turin uses C++23, Qt 6, CMake and Ninja. Both platforms share the [Omasnap-derived editor](snap/VENDORED.md), previews, annotations and pins.
+
+- **Mac** uses an [Objective-C++ host](macos/), ScreenCaptureKit and Apple Vision. See the [Mac build and test instructions](docs/verifying.md#on-a-mac).
+- **Omarchy** uses Hyprland and Tesseract. The video editor lives in `src/` and `qml/`. Python and GStreamer record through the screen-cast portal, and FFmpeg encodes exports. See the [package recipe](packaging/PKGBUILD.in) for dependencies.
+
+See [how Turin fits together](docs/architecture.md) for the capture and recording paths.
+
+On Omarchy, run these commands from the repository root.
 
 ```sh
 ./scripts/build.sh
@@ -241,4 +252,4 @@ See [Releasing Turin](docs/releasing.md) for preparing a draft release, verifyin
 
 ## License
 
-[MIT](https://github.com/allisonmahmood/turin/blob/main/LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.
+[MIT](LICENSE). `snap/` is derived from [Omasnap](https://github.com/omacom/omasnap), MIT licensed, © 2026 Tobi Lütke ([its licence](snap/LICENSE)); its bundled fonts keep their OFL licences and its Lucide icons their ISC licence. The model behind the camera's background blur is MediaPipe's selfie segmenter, © Google, under the Apache License 2.0 ([details](models/README.md)). Multimedia dependencies retain their own licenses. Turin is independent and contains no Cap code or assets.
