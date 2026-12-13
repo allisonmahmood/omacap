@@ -40,6 +40,7 @@
 #include <QPainterPath>
 #include <QPainter>
 #include <QPixmap>
+#include <QScreen>
 #include <QShowEvent>
 #include <QCloseEvent>
 #include <QJsonArray>
@@ -66,7 +67,6 @@
 
 namespace {
 
-constexpr qreal kCornerMargin = 14;
 constexpr int kPinGap = 10;
 constexpr int kToastMs = 1200;
 constexpr int kStackWatchMs = 180;
@@ -257,7 +257,7 @@ public:
     for (const CompositorPin &pin : pins) {
       const QRect local = pin.rect.translated(-screen.topLeft());
       if (!pin.free && pin.title != excluded && screen.intersects(pin.rect) &&
-          pinInColumn(local, screen.size(), qRound(kCornerMargin), kPinGap))
+          pinInColumn(local, screen.size(), kPinCornerMargin, kPinGap))
         result.push_back({pin.title, local});
     }
     std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
@@ -286,7 +286,7 @@ public:
       }
     }
     const auto layout = pinStackLayout(ordered, blockers, screen.size(),
-                                        kPinGap, qRound(kCornerMargin), expanded);
+                                        kPinGap, kPinCornerMargin, expanded);
     if (layout.size() != ordered.size())
       return true; // No complete layout fits: leave every window where it is.
     auto tilts = state_.value(QStringLiteral("tilts")).toObject();
@@ -974,7 +974,7 @@ protected:
       // Remember the starting monitor throughout the drag. A clipped drop
       // returns there even if its centre crossed into a neighbouring output
       // or an empty part of the desktop layout. Fully visible transfers stay.
-      visible = pinVisibleRect(rect, dragOriginScreen_, qRound(kCornerMargin));
+      visible = pinVisibleRect(rect, dragOriginScreen_, kPinCornerMargin);
       if (dragScreen_ != dragOriginScreen_) {
         compactPinColumn(windowTitle(), dragScreen_);
         dragScreen_ = dragOriginScreen_;
@@ -1038,13 +1038,13 @@ protected:
     for (const CompositorPin &pin : cachedPins_) {
       if (pin.title == windowTitle() || !dragScreen_.intersects(pin.rect))
         continue;
-      if (!pin.free && pinInColumn(pin.rect.translated(-dragScreen_.topLeft()), dragScreen_.size(), qRound(kCornerMargin), kPinGap))
+      if (!pin.free && pinInColumn(pin.rect.translated(-dragScreen_.topLeft()), dragScreen_.size(), kPinCornerMargin, kPinGap))
         column.push_back({pin.title, pin.rect.translated(-dragScreen_.topLeft())});
       else
         blockers.push_back(pin.rect.translated(-dragScreen_.topLeft()));
     }
     const PinInsertionPlan plan = pinInsertionPlan(
-        column, blockers, rect.translated(-dragScreen_.topLeft()), dragScreen_.size(), kPinGap, qRound(kCornerMargin));
+        column, blockers, rect.translated(-dragScreen_.topLeft()), dragScreen_.size(), kPinGap, kPinCornerMargin);
     if (plan.index < 0) {
       if (spreadActive_)
         compactPinColumn(windowTitle(), dragScreen_);
@@ -1147,7 +1147,15 @@ protected:
   }
 
   void reopenInEditor() {
-    runAction([path = path_, document = pinDocument_]() mutable -> ActionResult {
+    // Take the pin's current screen before copying the document. The
+    // pointer can be on another output by the time the editor starts.
+    QStringList handoff;
+    if (QScreen *output = screen()) {
+      handoff << QStringLiteral("--handoff-monitor") << output->name();
+      if (const auto display = platformDisplayId(output))
+        handoff << QStringLiteral("--handoff-display") << QString::number(display);
+    }
+    runAction([path = path_, document = pinDocument_, handoff]() mutable -> ActionResult {
       QString error;
       if (!document)
         document = copyPinDocument(path, error);
@@ -1155,7 +1163,7 @@ protected:
         return {error, {}, {}};
       const QStringList arguments{QStringLiteral("--file"), document->path(),
                                    QStringLiteral("--pin-document"), document->path()};
-      if (!launchTurin(arguments))
+      if (!launchTurin(arguments + handoff))
         return {QStringLiteral("Could not start Turin"), {}, document};
       return {{}, {}, document};
     }, {});

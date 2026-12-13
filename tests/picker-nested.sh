@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The screenshot picker across monitors, in a nested Hyprland.
+# The screenshot picker, preview and editor across monitors, in a nested Hyprland.
 #
 #   tests/picker-nested.sh STATE_DIR TURIN_BINARY
 #
@@ -69,10 +69,10 @@ fi
 printf '%s\n' "\$answer"
 WRAPPER
 chmod +x "$run/bin/hyprctl"
-open_picker() {
+open_capture() {
   env PATH="$run/bin:$PATH" XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_STATE_HOME="$run/state" \
     XDG_CACHE_HOME="$run/cache" TMPDIR="$run/tmp" OMACAP_RUNTIME_DIR="$run/runtime" \
-    QT_QPA_PLATFORM=wayland "$turin" >"$run/log" 2>&1 &
+    QT_QPA_PLATFORM=wayland "$turin" "$@" >"$run/log" 2>&1 &
   picker=$!
 }
 # Waits up to 3 s for the picker to be on the output $1.
@@ -87,7 +87,7 @@ lands_on() {
 # 900 px into PICKER-A. Counting A's origin twice puts that point at 4100, on PICKER-B, which is
 # where a picker that misreads the pointer's enter goes.
 pointer_to 2500 600
-open_picker
+open_capture
 seen=''
 last=''
 for _ in $(seq 60); do
@@ -110,7 +110,7 @@ kill "$picker"
 wait "$picker" 2>/dev/null || true
 pointer_to 2500 600
 touch "$run/armed"
-open_picker
+open_capture
 lands_on PICKER-A ||
   { echo "FAIL: chosen with the pointer on PICKER-A, the picker opened on: $(overlay_on)" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
 [[ ! -e $run/armed && $(cat "$run/moved") == ok && $(hyprctl cursorpos) == "4200, 800" ]] ||
@@ -118,3 +118,28 @@ lands_on PICKER-A ||
 lands_on PICKER-B ||
   { echo "FAIL: the pointer left for PICKER-B before the overlay appeared, the picker is on: $(overlay_on)" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
 echo "The picker found a pointer that left before its overlay appeared."
+
+# Exercise the real preview process, including Qt's title as Hyprland sees it.
+kill "$picker"
+wait "$picker" 2>/dev/null || true
+pointer_to 2500 600
+printf 'P3\n1 1\n255\n32 64 128\n' >"$run/test.ppm"
+open_capture --preview "$run/test.ppm"
+# PICKER-A ends at (3648, 1152). The preview is inset 14 logical pixels.
+in_corner() {
+  hyprctl clients -j | jq -e --argjson pid "$picker" '
+    any(.[]; .pid == $pid and .pinned and .floating and
+        .at[0] + .size[0] == 3634 and .at[1] + .size[1] == 1138)' >/dev/null
+}
+for _ in $(seq 60); do
+  in_corner && break
+  sleep 0.05
+done
+in_corner || { echo "FAIL: preview missed the corner of PICKER-A" >&2; sed 's/^/  /' "$run/log" >&2; exit 1; }
+pointer_to 3534 1080
+ask dispatch 'hl.dsp.send_shortcut({ mods = "", key = "e" })'
+# Leave immediately. The editor belongs to the preview we acted on.
+pointer_to 4200 800
+lands_on PICKER-A || { echo "FAIL: Edit opened on $(overlay_on) instead of PICKER-A" >&2; exit 1; }
+ask dispatch 'hl.dsp.send_shortcut({ mods = "", key = "Escape" })'
+echo "The preview landed in the corner and Edit opened on its monitor."

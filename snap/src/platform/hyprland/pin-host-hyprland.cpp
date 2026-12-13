@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QPair>
 #include <QProcess>
 #include <QSocketNotifier>
@@ -19,6 +20,7 @@
 #include <QUrl>
 #include <QWidget>
 #include <Qt>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <fcntl.h>
 #include <linux/input.h>
@@ -91,6 +93,22 @@ bool preservePinFrame(const QString &address) {
 
 void configureWindow(QWidget &pin) {
   pin.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+
+  // Hyprbars has no per-window property for no_bar. A theme reload drops
+  // the runtime rule, so restore it while the pin is alive.
+  const QString instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
+  const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+  if (instance.isEmpty() || runtime.isEmpty())
+    return;
+  auto *events = new QLocalSocket(&pin);
+  QObject::connect(events, &QLocalSocket::readyRead, &pin, [events] {
+    while (events->canReadLine()) {
+      if (events->readLine().startsWith("configreloaded>>"))
+        static_cast<void>(QtConcurrent::run(prepare));
+    }
+  });
+  events->connectToServer(runtime + QStringLiteral("/hypr/") + instance +
+                          QStringLiteral("/.socket2.sock"), QIODevice::ReadOnly);
 }
 
 QString uniqueTitle() {
@@ -106,11 +124,20 @@ bool prepare() {
   const QString output = runForOutput(
       QStringLiteral("hyprctl"),
       {QStringLiteral("eval"),
-       QStringLiteral("hl.window_rule({ name = \"turin-pins\", "
-                      "match = { class = \"^turin$\", title = \"^turin-pin [0-9]+$\" }, "
-                      "float = true, pin = true, no_initial_focus = true, "
-                      "no_follow_mouse = false, border_size = 0, rounding = 0, "
-                      "no_shadow = true, no_blur = true, no_dim = true })")}, &ok);
+       QStringLiteral(R"lua(
+         local rule = {
+           name = "turin-pins",
+           match = { class = "^turin$", title = "^turin-pin [0-9]+$" },
+           float = true, pin = true, no_initial_focus = true,
+           move = { "(monitor_w-window_w-%1)", "(monitor_h-window_h-%1)" },
+           no_follow_mouse = false, border_size = 0, rounding = 0,
+           no_shadow = true, no_blur = true, no_dim = true,
+         }
+         if hl.plugin and hl.plugin.hyprbars then
+           rule["hyprbars:no_bar"] = true
+         end
+         hl.window_rule(rule)
+       )lua").arg(kPinCornerMargin)}, &ok);
   return ok && !output.contains(QStringLiteral("error"), Qt::CaseInsensitive);
 }
 

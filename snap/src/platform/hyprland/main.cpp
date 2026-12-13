@@ -15,6 +15,7 @@
 #include "overlay-surface.hpp"
 #include "pin.hpp"
 #include "pin-file.hpp"
+#include "platform.hpp"
 #include "recent-snaps.hpp"
 #include "recording-state.hpp"
 #include "startup-timing.hpp"
@@ -155,7 +156,6 @@ int snapMain(int argc, char **argv) {
   qputenv("QT_QPA_PLATFORMTHEME", "generic");
   QGuiApplication::setDesktopFileName(QStringLiteral("turin"));
   QApplication application(argc, argv);
-  application.setApplicationDisplayName(QStringLiteral("Turin"));
   startupTimingMark("QApplication constructed");
   // With the external desktop theme bypassed, Qt's default font would be
   // generic "Sans Serif 9"; pin what the theme used to install before any
@@ -182,8 +182,11 @@ int snapMain(int argc, char **argv) {
     return resolved.error().exitCode;
   }
   const CaptureRequest &request = *resolved;
+  // Qt appends an explicit display name to window titles. Hyprland must
+  // see the exact pin title for both window rules and stack placement.
   if (request.pin)
     return runPinnedCapture(request.pin->path, request.pin->lifetime);
+  application.setApplicationDisplayName(QStringLiteral("Turin"));
   const QString &filePath = request.filePath;
   const QuickOutputMode quickOutputMode = request.quickOutputMode;
   const bool editingImage = request.editingImage();
@@ -320,13 +323,18 @@ int snapMain(int argc, char **argv) {
     return 0;
   }
 
-  QScreen *targetScreen = QGuiApplication::primaryScreen();
-  for (QScreen *screen : QGuiApplication::screens()) {
-    if (screen->name() == capture.monitor.name) {
-      targetScreen = screen;
-      break;
+  QScreen *targetScreen = platformScreenForMonitor(capture.monitor);
+  if (editingImage && !targetScreen) {
+    // Files and clipboard images can have no handoff, or a disconnected
+    // output. Keep the image's own geometry and scale.
+    MonitorInfo focused;
+    if (probeFocusedMonitor(focused, error)) {
+      capture.monitor.name = focused.name;
+      targetScreen = platformScreenForMonitor(focused);
     }
   }
+  if (!targetScreen)
+    targetScreen = QGuiApplication::primaryScreen();
 
   if (!editingImage) {
     qInfo().noquote() << QStringLiteral(
