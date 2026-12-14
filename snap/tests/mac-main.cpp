@@ -25,6 +25,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 
 #include <functional>
@@ -33,21 +34,31 @@
 namespace {
 bool checkAppearance(QString &error) {
   qunsetenv("TURIN_THEME");
+  if (chromeMode() != ChromeMode::System) {
+    error = QStringLiteral("A fresh Mac launch must follow the system appearance");
+    return false;
+  }
+  // Offscreen the bridge supplies a dark appearance. Check the first paint
+  // as well as the palette loaded asynchronously from the generated file.
   startMacThemeBridge();
-  const QDir state = QFileInfo(defaultConfigPath()).dir();
-  const bool patchy = chromeMode() == ChromeMode::Light &&
-                      chromeTheme() == ChromeTheme{} &&
-                      !state.exists(QStringLiteral("theme/colors.toml"));
+  const bool startsDark = chromeTheme().surface.lightness() < chromeTheme().foreground.lightness();
+  const QString theme = QFileInfo(defaultConfigPath()).dir().filePath(QStringLiteral("theme"));
+  const ChromeTheme system = loadChromeTheme(theme);
+  const bool loaded = system.surface.lightness() < system.foreground.lightness() &&
+                      QTest::qWaitFor([&] { return chromeTheme() == system; }, 3000);
   resetChromeTheme();
-  if (!patchy) {
-    error = QStringLiteral("A fresh Mac launch must use Patchy without generating a system palette");
+  if (!startsDark || !loaded) {
+    error = QStringLiteral("Mac chrome must stay dark while the system palette loads");
     return false;
   }
   QSettings config(defaultConfigPath(), QSettings::IniFormat);
-  config.setValue(QStringLiteral("appearance/theme"), QStringLiteral("system"));
+  config.setValue(QStringLiteral("appearance/theme"), QStringLiteral("light"));
   config.sync();
-  if (config.status() != QSettings::NoError || chromeMode() != ChromeMode::System) {
-    error = QStringLiteral("Mac appearance did not honour the system opt-in");
+  startMacThemeBridge();
+  const bool light = chromeMode() == ChromeMode::Light && chromeTheme() == ChromeTheme{};
+  resetChromeTheme();
+  if (config.status() != QSettings::NoError || !light) {
+    error = QStringLiteral("Mac appearance did not honour an explicit light theme");
     return false;
   }
   return true;

@@ -250,8 +250,8 @@ controls use `drawChromePanel`. The video editor reads the same values through
 [`Theme`](../src/theme.h) and [`ChromePanel.qml`](../qml/ChromePanel.qml).
 
 At launch, [`chromeMode()`](../snap/src/chrome-theme.cpp) reads `TURIN_THEME`,
-then the [appearance setting](../README.md#appearance). The platform default
-is Patchy’s light Viewfinder on macOS and the live Omarchy theme on Linux.
+then the [appearance setting](../README.md#appearance). Both platforms
+default to `system`, following the macOS appearance or the live Omarchy theme.
 On Linux, `OMACAP_THEME_ROOT` redirects the Omarchy directory for tests.
 Only `system` starts the macOS appearance bridge. The bridge writes its
 palette under `theme/`, separate from the user’s `appearance/` directory.
