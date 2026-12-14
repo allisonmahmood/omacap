@@ -10,7 +10,7 @@ On Omarchy you can also capture a scrolling page or record a demo, trim it, add 
 
 ![Turin’s screenshot editor with the Frame panel open and an arrow pointing to a lakeside cabin](docs/images/viewfinder.webp)
 
-The screenshot editor above uses Patchy’s light Viewfinder theme, the Mac default. On Omarchy, Turin follows your desktop theme as you change it. You can [choose your own colours](#appearance) on either platform.
+Turin follows your desktop theme on macOS and Omarchy. You can also [choose your own colours](#appearance), including the light Viewfinder palette shown above.
 
 ## Install
 

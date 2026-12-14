@@ -1,6 +1,5 @@
 #include "chrome-theme.hpp"
 #include "output-config.hpp"
-#include "platform-traits.hpp"
 
 #include <QApplication>
 #include <QBrush>
@@ -204,9 +203,10 @@ void applyChromeTheme() {
 }
 } // namespace
 
-void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory) {
+void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory,
+                           bool systemDark) {
   Q_ASSERT(!applicationTheme);
-  applicationTheme = new ChromeThemeWatcher(mode, systemDirectory, qApp);
+  applicationTheme = new ChromeThemeWatcher(mode, systemDirectory, qApp, systemDark);
   QObject::connect(applicationTheme.data(), &ChromeThemeWatcher::changed, qApp,
                    applyChromeTheme);
   applyChromeTheme();
@@ -304,9 +304,7 @@ ChromeMode chromeMode() {
     return ChromeMode::Dark;
   if (choice == QStringLiteral("custom"))
     return ChromeMode::Custom;
-  if (choice == QStringLiteral("system"))
-    return ChromeMode::System;
-  return kFollowDesktopTheme ? ChromeMode::System : ChromeMode::Light;
+  return ChromeMode::System;
 }
 
 QString omarchyThemeDirectory() {
@@ -408,8 +406,9 @@ ChromeTheme loadChromeTheme(const QString &directory) {
 
 ChromeThemeWatcher::ChromeThemeWatcher(ChromeMode mode,
                                        const QString &systemDirectory,
-                                       QObject *parent)
-    : QObject(parent), theme_{.dark = mode == ChromeMode::Dark} {
+                                       QObject *parent, bool systemDark)
+    : QObject(parent), theme_{.dark = mode == ChromeMode::Dark ||
+                                     (mode == ChromeMode::System && systemDark)} {
   if (mode == ChromeMode::System)
     directory_ = QDir::cleanPath(systemDirectory);
   else if (mode == ChromeMode::Custom)

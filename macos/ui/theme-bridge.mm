@@ -357,11 +357,11 @@ namespace {
 class ThemeBridge final : public QObject {
 public:
   /// Writes the first palette into `folder`, the theme directory just checked.
-  explicit ThemeBridge(const Descriptor &folder) : QObject(qApp) {
+  ThemeBridge(const Descriptor &folder, const Appearance &appearance) : QObject(qApp) {
     settle_.setSingleShot(true);
     settle_.setInterval(kSettleMs);
     QObject::connect(&settle_, &QTimer::timeout, this, [this] { follow(); });
-    write(folder, systemAppearance());
+    write(folder, appearance);
     if (!onCocoa() || !NSApp)
       return;
     observer_ = [[TurinThemeObserver alloc] initWithChange:[this] { settle_.start(); }];
@@ -444,14 +444,15 @@ void startMacThemeBridge() {
     initializeChromeTheme(mode);
     return;
   }
+  const Appearance appearance = systemAppearance();
   const Descriptor folder = openValidatedThemeDir();
   if (!folder) {
     // Closed: no file written, no notification heard, no directory read or
     // watched. The chrome's built-in colours.
-    initializeChromeTheme(ChromeMode::Light);
+    initializeChromeTheme(appearance.dark ? ChromeMode::Dark : ChromeMode::Light);
     return;
   }
   // The file first, so the chrome's first read finds the palette.
-  new ThemeBridge(folder);
-  initializeChromeTheme(mode, themeDirectoryPath());
+  new ThemeBridge(folder, appearance);
+  initializeChromeTheme(mode, themeDirectoryPath(), appearance.dark);
 }

@@ -83,8 +83,10 @@ enum class ChromeMode { System, Light, Dark, Custom };
 [[nodiscard]] const ChromeTheme &chromeTheme();
 [[nodiscard]] QColor chromeAlpha(QColor color, int alpha);
 /// Called once by main; workers load the palette and watch live theme changes.
-/// Only System uses systemDirectory. On Mac the bridge validates it first.
-void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory = {});
+/// Only System uses systemDirectory. On Mac the bridge validates it first
+/// and supplies the appearance for the first frame while the palette loads.
+void initializeChromeTheme(ChromeMode mode, const QString &systemDirectory = {},
+                           bool systemDark = false);
 /// Ends initializeChromeTheme(): the directory is no longer read or watched,
 /// and the chrome, open windows included, is back on its built-in colours.
 /// For a theme directory that can no longer be trusted (macOS's theme
@@ -95,7 +97,7 @@ class ChromeThemeWatcher final : public QObject {
   Q_OBJECT
 public:
   ChromeThemeWatcher(ChromeMode mode, const QString &systemDirectory,
-                     QObject *parent = nullptr);
+                     QObject *parent = nullptr, bool systemDark = false);
   [[nodiscard]] const ChromeTheme &theme() const { return theme_; }
 
 signals:

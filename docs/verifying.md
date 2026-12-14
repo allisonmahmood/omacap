@@ -87,7 +87,7 @@ The bundle checks run offscreen. The hosted upgrade test uses a real editor wind
 
 ### Appearance checks
 
-With isolated settings, confirm that a fresh Mac launch uses the light Viewfinder palette and that Omarchy follows its current theme. Test a [custom palette](../README.md#appearance) by editing its colours while the editor is open. The controls should update without moving annotations or changing the exported PNG. Use a generated image for documentation screenshots. Take recording and picker examples only inside the nested desktop described above.
+With isolated settings, check that a fresh launch follows the current desktop theme on macOS and Omarchy. On a test Mac, start in Dark Mode and check for a light flash on the first capture. Switch between Light and Dark with the editor open. Test a [custom palette](../README.md#appearance) by editing its colours while the editor is open. The controls should update without moving annotations or changing the exported PNG. Use a generated image for documentation screenshots. Take recording and picker examples only inside the nested desktop described above.
 
 ### Signing and moving the app
 

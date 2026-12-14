@@ -28,8 +28,8 @@ On Omarchy, Turin runs alongside the system Omasnap. They keep separate settings
 ### Interface themes
 
 The picker, editor, pins and recording controls share [`ChromeTheme`](src/chrome-theme.hpp).
-Turin follows the active Omarchy theme on Linux and starts with Patchy’s light
-Viewfinder palette on Mac. [Appearance settings](../README.md#appearance) change
+Turin follows the active Omarchy theme on Linux and the system appearance
+on Mac. [Appearance settings](../README.md#appearance) change
 the interface independently of the look applied to screenshots.
 
 ### Turin's look
