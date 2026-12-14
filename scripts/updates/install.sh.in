@@ -25,7 +25,14 @@ case ${1:-} in
   ""|--enable) ;;
   *) echo "Usage: install.sh [--enable | --disable]" >&2; exit 2 ;;
 esac
-[[ $(uname -m) == x86_64 && $key =~ ^[0-9A-F]{40}$ ]]
+[[ $(uname -m) == x86_64 ]] || { echo "Turin requires x86_64 Omarchy." >&2; exit 1; }
+[[ $key =~ ^[0-9A-F]{40}$ ]] || { echo "Missing Turin signing fingerprint." >&2; exit 1; }
+# Ask before changing pacman. The normal update command returns success even
+# when declined and can offer to reboot before we get to install Turin.
+if [[ ${1:-} != --enable ]]; then
+  echo "Turin will add its signed repository and update Omarchy before installing."
+  omarchy-update-confirm
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 for file in turin.gpg turin.db turin.db.sig; do
@@ -63,6 +70,7 @@ fi
 HOOK
 bash "$hook"
 if [[ ${1:-} != --enable ]]; then
-  omarchy update
-  "${elevate[@]}" pacman -S --needed turin
+  OMARCHY_UPDATE_UNATTENDED=1 omarchy update -y
+  "${elevate[@]}" pacman -S --needed --noconfirm turin/turin
+  echo "Turin is installed. If Omarchy requested a reboot, you can restart now."
 fi

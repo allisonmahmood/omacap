@@ -840,7 +840,7 @@ private:
   QList<QPointer<CaptureEditor>> retired_;
   QTimer reaper_;
   QList<QPointer<QWidget>> pins_;
-  bool restarting_ = false;
+  QDeadlineTimer restartDeadline_;
   bool quitting_ = false;
   /// SIGINT and SIGTERM, handled on their own serial queue.
   dispatch_queue_t signalQueue_ = nil;
@@ -935,7 +935,10 @@ bool AppHost::start() {
                    QThreadPool::globalInstance()->activeThreadCount() == 0 &&
                    std::ranges::none_of(QApplication::topLevelWidgets(), &QWidget::isVisible);
           },
-          .setRestarting = [this](bool restarting) { restarting_ = restarting; },
+          .setRestarting = [this](bool restarting) {
+            // If AppKit cancels termination, don't lock out every future capture.
+            restartDeadline_.setRemainingTime(restarting ? 30'000 : 0);
+          },
           .onQuit = [this] { quit(); },
       },
       hotkey_.current());
@@ -1100,7 +1103,7 @@ void AppHost::routeArguments(const QStringList &arguments) {
 
 void AppHost::route(const CaptureRequest &request, Completion done,
                     std::shared_ptr<HandoffAnswer> handoff) {
-  if (quitting_ || restarting_)
+  if (quitting_ || !restartDeadline_.hasExpired())
     return complete(done, std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
   if (request.pin)
     return complete(done, openPin(*request.pin));

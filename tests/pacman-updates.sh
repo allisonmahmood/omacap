@@ -26,14 +26,22 @@ echo "c4d6739bacd19581d1468633c39e484561e1efff5c3b35c9e3fcbe3047ce314c  $work/$p
 
 sed -i "s|^server=.*|server='file://$site'|" "$site/install.sh"
 pacman-key --init
-bash "$site/install.sh" --enable
+# Stand in for Omarchy's interactive front end, keeping the real pacman
+# transactions. Declining must stop before enrolling the repository.
+omarchy-update-confirm() { test "${confirm:-no}" = yes; }
+omarchy() {
+  [[ $* == 'update -y' && ${OMARCHY_UPDATE_UNATTENDED:-} == 1 ]] || return 1
+  pacman -Syu --noconfirm
+}
+export -f omarchy-update-confirm omarchy
+if bash "$site/install.sh"; then echo 'Ignored cancellation!' >&2; exit 1; fi
+test ! -e /etc/pacman.d/turin.conf
+confirm=yes bash "$site/install.sh"
+test "$(pacman -Q turin)" = "turin $version-1"
 # Omarchy rewrites this file before running the hook.
 sed -i '/^Include = .*turin.conf$/d' /etc/pacman.conf
 for _ in 1 2; do bash "$HOME/.config/omarchy/hooks/pre-refresh-pacman.d/turin"; done
 test "$(pacman-conf --repo-list | grep -cx turin)" = 1
-# Prove a new machine can resolve the signed package with just its declared
-# dependencies before testing the transition from the old package name.
-pacman -Syu --noconfirm turin
 pacman -R --noconfirm turin
 pacman -U --noconfirm "$work/$previous"
 pacman -Syu --noconfirm

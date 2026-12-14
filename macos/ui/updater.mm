@@ -49,6 +49,8 @@
                  untilInvokingBlock:(void (^)(void))install {
     if (_canRestart())
         return NO;
+    _check.title = @"Update Pending Until Idle";
+    _check.action = nullptr;
     __weak TurinUpdater *weakSelf = self;
     [_retry invalidate];
     _retry = [NSTimer scheduledTimerWithTimeInterval:2
@@ -72,6 +74,8 @@
 - (void)updater:(SPUUpdater *)updater didAbortWithError:(NSError *)error {
     [_retry invalidate];
     _retry = nil;
+    _check.title = @"Check for Updates…";
+    _check.action = @selector(checkForUpdates:);
     _setRestarting(false);
 }
 
@@ -94,6 +98,7 @@
 }
 
 - (void)standardUserDriverWillFinishUpdateSession {
-    _check.title = @"Check for Updates…";
+    if (!_retry)
+        _check.title = @"Check for Updates…";
 }
 @end

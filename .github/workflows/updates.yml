@@ -31,21 +31,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.latest.outputs.tag
         with:
-          ref: ${{ steps.latest.outputs.tag }}
+          # A fix to the feed tooling must also work for already published releases.
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify the update feeds
         if: steps.latest.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.latest.outputs.tag }}
           TURIN_SIGNING_KEY: ${{ vars.TURIN_SIGNING_KEY }}
           TURIN_SPARKLE_PUBLIC_KEY: ${{ vars.TURIN_SPARKLE_PUBLIC_KEY }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libarchive-tools python3-cryptography
+          # Compare the installer with the template it was released from.
+          git restore --source "refs/tags/$RELEASE_TAG" -- scripts/updates/install.sh.in
           if [[ $GITHUB_EVENT_NAME == schedule ]]; then
-            scripts/updates/pages.sh --check
+            scripts/updates/pages.sh "$RELEASE_TAG" --check
           else
-            scripts/updates/pages.sh
+            scripts/updates/pages.sh "$RELEASE_TAG"
           fi
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name != 'schedule'

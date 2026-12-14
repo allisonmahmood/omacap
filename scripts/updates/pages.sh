@@ -2,16 +2,16 @@
 # Build the entire Pages artifact before switching feeds. A cached pacman DB
 # can still name an older package after a deployment, so keep two predecessors.
 set -euo pipefail
-version=$(cat VERSION)
-tag=v$version
+tag=${1:?Pass the latest release tag}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+version=${tag#v}
 [[ $(gh release view --json tagName --jq .tagName) == "$tag" ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 package=turin-$version-1-x86_64.pkg.tar.zst
 files=(turin.gpg turin.{db,files}{,.sig} "$package" "$package.sig" appcast.xml install.sh)
 dmg=Turin-$version-arm64.dmg
-if [[ ${1:-} == --check ]]; then
+if [[ ${2:-} == --check ]]; then
   for file in "${files[@]}"; do
     curl -fsSL --retry 2 --max-time 60 "https://allisonmahmood.github.io/turin/$file" -o "$work/$file"
   done
@@ -23,7 +23,7 @@ else
 fi
 scripts/updates/verify-repo.sh "$work" "$version"
 scripts/updates/verify-appcast.py "$work" "$version"
-if [[ ${1:-} == --check ]]; then exit 0; fi
+if [[ ${2:-} == --check ]]; then exit 0; fi
 
 mkdir site
 for file in "${files[@]}"; do cp "$work/$file" site/; done
