@@ -1,43 +1,34 @@
 # Releasing Turin
 
-The [release workflow](../.github/workflows/release.yml) prepares a draft with the Omarchy package. Publishing requires desktop verification. The [macOS workflow](../.github/workflows/macos.yml) produces a separate development build.
+[Prepare release](../.github/workflows/release.yml) builds from one commit on `main`. Two machines sign the draft locally. Publishing it triggers [Update feeds](../.github/workflows/updates.yml). Users stay on the previous feeds until the new Pages deployment succeeds.
 
-## macOS builds
+## Once, before the first release
 
-Use a successful run for the commit you want, or run the macOS workflow manually against the intended branch. The `turin-macos-arm64` artifact contains `Turin-<version>-arm64.dmg` and its `.sha256` file. In the extracted directory, run `shasum -a 256 -c Turin-*-arm64.dmg.sha256`. CI signs ad hoc. Check [signing and live capture](verifying.md#on-a-mac) before distributing a build. The Omarchy release workflow does not attach or notarize a Mac image.
+- Set the repository's Pages source to **GitHub Actions**. Allow the `github-pages` environment to deploy from release tags (`v*`) and `main` for retries. Keep the public project URL `https://allisonmahmood.github.io/turin/` stable.
+- On the signing Mac, [build once](verifying.md#on-a-mac) to fetch Sparkle. Run `build-macos/sparkle/bin/generate_keys --account turin` once. Back up the key securely. Use the same Keychain account for every update. Keep the existing persistent code signing certificate and bundle identifier so macOS can recognize Turin. No Developer ID or notarization is used.
+- On the Omarchy desktop, install `base-devel`, `gnupg`, `python-cryptography` and GitHub CLI. Choose a dedicated GPG signing key. Keep the private keys and their backups off GitHub. Track the expiry of both the primary key and any signing subkey. Before either expires, renew it, publish the refreshed public key with a release, and have each machine rerun the installer. Expired keys can block system updates.
+- Configure these **public** Actions repository variables. Confirm the fingerprints on the signing machines. Changing keys without a migration can strand every existing installation.
 
-## Omarchy packages
+| Variable | Value |
+| --- | --- |
+| `TURIN_SIGNING_KEY` | Full 40-digit uppercase primary fingerprint from `gpg --fingerprint` |
+| `TURIN_MAC_IDENTITY` | Only the 40-digit uppercase hash next to OmaCap Local Signing. Run `security find-identity -p codesigning` with the keychain path as an argument if needed. |
+| `TURIN_SPARKLE_PUBLIC_KEY` | Base64 public key from `build-macos/sparkle/bin/generate_keys --account turin -p` |
 
-The v0.2.2 release uses the old OmaCap name. Leave published tags and assets intact. Use a new version for the first Turin release. The package replaces `omacap` and provides the old command as a symlink so existing shortcuts keep working.
+## Prepare and publish
 
-### Prepare a release
+1. Increase `VERSION`, add `releases/<version>.md`, and merge after CI passes. Keep published versions and tags intact. Always release both platforms. The last OmaCap release is v0.2.2.
+2. Run [Prepare release](https://github.com/allisonmahmood/turin/actions/workflows/release.yml) on `main`. It tests macOS, current Arch and Omarchy stable, then drafts the stable package, source, standalone PKGBUILD, build details and Linux checksums. The stable mirror lags Arch. Never substitute the rolling binary.
+3. On the Mac, use a clean checkout of the exact commit from the workflow summary. Unlock the signing keychain and set `OMACAP_SIGN_KEYCHAIN` if it is outside the search list. Run `./scripts/macos/stage-release.sh`. This builds and verifies the signed bundle, signs the final DMG and appcast with Sparkle, then uploads both and `MACOS.txt` to the draft. The ad hoc macOS CI artifact is for development only.
+4. Do the [live Mac checks](verifying.md#on-a-mac) with that image. Confirm the menu can check for updates. On Omarchy, check the picker, editing, copy and recording with the record key, microphone and camera by hand.
+5. On the Omarchy desktop, use the same clean commit. Run `./scripts/verify-release.sh --publish "$(cat VERSION)"`. It checks both Mac signatures and version, verifies the downloaded Linux package on the [nested desktop](verifying.md), signs the package and repository, attaches the evidence and rechecks the draft's file digests before publishing. Without `--publish` it stops after verification. Never publish from the GitHub UI.
+6. Confirm **Update feeds** succeeds. GitHub Releases keeps the versioned downloads. Pages serves the signed appcast, installer, public GPG key, signed pacman databases and the current and two preceding packages. This gives clients that just fetched the old database time to finish. A nightly run checks the public files against the pinned keys.
 
-1. Set `VERSION` to the next version and add `releases/<version>.md` with changes, installation steps and known limitations. The application and package take their version from `VERSION`.
-2. Merge the changes into `main` after CI passes.
-3. Open [Actions > Prepare release](https://github.com/allisonmahmood/turin/actions/workflows/release.yml), select `main`, and click **Run workflow**. The workflow uses the exact commit selected at dispatch, even if `main` advances during the build.
-4. On an Omarchy desktop, check out the commit the workflow summary names and run `./scripts/verify-release.sh --publish <version>`. It downloads the draft, runs its package through [the desktop checks](verifying.md), attaches the evidence as `VERIFICATION.txt` and publishes. Until then the release is visible only to people with repository write access. Don't publish from the release page: CI cannot record a screen, so a draft that only passed CI is untested where it matters.
+Before sharing the first release, exercise a second real release on a pilot Mac and Omarchy desktop. Check that the existing installation upgrades, retains settings and shortcuts, and still captures. The release script compares the Mac designated requirement with the previous release to catch certificate changes. On a Mac, check for an App Management prompt and verify Screen Recording still works without a fresh grant. Never use an active user's session for an automated test.
 
-The workflow refuses branches other than `main`, existing tags, and duplicate releases. It builds the package against Omarchy's stable Arch mirror and runs the tests, then installs the package in a fresh container, opens a video in its editor and exports one with a blurred camera. It downgrades the base container to the stable repository versions too. The same commit must also pass on current Arch before the draft is made, because desktops run newer packages than the stable mirror. The capture overlay and the recorder need Hyprland, which no container has; that is what step 4 covers.
+## Recovery
 
-### Release contents
-
-- `turin-<version>-1-x86_64.pkg.tar.zst`, the installable application.
-- `turin-<version>.tar.gz`, the exact committed source used to build it.
-- `PKGBUILD`, a standalone recipe with a checksum for that source archive. Place it alongside the source archive and run `makepkg -si` to rebuild.
-- `BUILD-INFO.txt`, the source commit, build channel, workflow run and installed package versions.
-- `SHA256SUMS`, checksums for every file above.
-- `VERIFICATION.txt`, what `verify-release.sh` ran on a real desktop before publication, and the machine it ran on.
-
-Download the package and `SHA256SUMS`, verify with `sha256sum --check --ignore-missing SHA256SUMS`, then install with `sudo pacman -U ./turin-<version>-1-x86_64.pkg.tar.zst`. Checksums detect corruption; they are not publisher signatures. The package uses Omarchy's normal local-package policy. Do not disable signature verification to install it.
-
-### Validation and maintenance
-
-CI uses synthetic audio and video, a virtual X display and Omasnap's offscreen smoke tests. `verify-release.sh` adds what a container can't: recordings through the real portal in a nested Hyprland, with the encoder that desktop records with, through display changes, and exports through that session's display. Neither uses your devices or your own session. So before a release, also check by hand: a screenshot from the picker, copied and edited, and a recording with microphone and camera, stopped with the record key. Do not describe container checks as a full Omarchy desktop test.
-
-Omarchy stable uses a delayed Arch mirror. Release binaries must come from the stable build, not the current-Arch CI artifact. `BUILD-INFO.txt` records the dependency versions used; rebuilding later can produce different binaries because the mirror moves. Publish a new version if a library update requires a rebuild. Keep published assets and tags unchanged.
-
-If a draft preparation fails, fix the failure and rerun it. If asset upload fails after draft creation, delete only that unpublished draft before rerunning. Published releases are never overwritten by the workflow. Optional GitHub immutable releases can enforce this after publication.
-
-GitHub downloads have no package update feed. Users install each new release with `pacman -U` and can subscribe to GitHub release notifications. AUR can be added later without changing the installed package name, `turin`.
-
-Build locally with `./scripts/package.sh`; use `-si` to also install dependencies and the package. Commit tracked changes first. This script packages `HEAD`, not uncommitted edits. `./scripts/build.sh` remains available for working on uncommitted code.
+- If staging fails, fix the problem and retry against the same unpublished draft. If the commit must change, discard only the unpublished draft and prepare a fresh one.
+- If deployment fails, the previous Pages site stays live. Fix the tooling on `main` and run **Update feeds** from `main` to retry. It uses the latest release's assets and installer template, even when `VERSION` has moved on. A broken installer or build needs a higher version. Never replace published downloads.
+- A missing or invalid repository can stop all pacman upgrades. Run `bash install.sh --disable` using the saved installer, then `omarchy update`. This removes Turin's configuration and refresh hook, leaving the app, user files and signing key intact. Re-run the installer once the feed works.
+- [Build locally](../README.md#build-from-source) with `./scripts/package.sh` for committed source. For work in progress, use `./scripts/build.sh`.

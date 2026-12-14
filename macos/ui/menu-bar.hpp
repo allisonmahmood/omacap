@@ -22,6 +22,8 @@ struct MenuBarActions {
   /// The user picked `hotkey` for capturing. False when it cannot be
   /// registered, so the menu bar keeps showing the old one.
   std::function<bool(const QKeySequence &hotkey)> onHotkeyChanged;
+  std::function<bool()> canRestart;
+  std::function<void(bool)> setRestarting;
   std::function<void()> onQuit;
 };
 

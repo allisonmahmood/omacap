@@ -1,0 +1,76 @@
+#!/bin/bash
+# Exercise the release packaging and Sparkle tools without the release keys.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+swift - "$work/key" <<'SWIFT'
+import Foundation
+import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+let path = URL(fileURLWithPath: CommandLine.arguments.last!)
+try key.rawRepresentation.base64EncodedData().write(to: path)
+try key.publicKey.rawRepresentation.base64EncodedData().write(to: path.appendingPathExtension("pub"))
+SWIFT
+export TURIN_SPARKLE_PUBLIC_KEY
+TURIN_SPARKLE_PUBLIC_KEY=$(cat "$work/key.pub")
+OMACAP_CODESIGN_IDENTITY=- scripts/macos/package.sh --no-build
+scripts/macos/appcast.sh "$work/key"
+test "$(plutil -extract SUPublicEDKey raw -o - dist/Turin.app/Contents/Info.plist)" = "$TURIN_SPARKLE_PUBLIC_KEY"
+
+# This part takes a menu bar item and a shortcut. Only run it on a fresh
+# GitHub-hosted desktop, never on a developer's login session.
+[[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_ACTIONS:-} == true ]] || exit 0
+version=$(cat VERSION)
+# Exercise the verifier used on Linux before replacing the versioned URL with loopback.
+python3 scripts/updates/verify-appcast.py dist "$version"
+app=$work/Turin.app
+exe=$app/Contents/MacOS/Turin
+plist=$app/Contents/Info.plist
+url=http://127.0.0.1:8765/
+scripts/macos/appcast.sh "$work/key" "$url"
+mkdir "$work/feed"
+cp "dist/Turin-$version-arm64.dmg" dist/appcast.xml "$work/feed/"
+python3 -u -m http.server 8765 --bind 127.0.0.1 --directory "$work/feed" > "$work/http.log" 2>&1 &
+server=$!
+cleanup() {
+  kill "$server" 2>/dev/null || true
+  cat "$work/http.log"
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+# Start an older copy of the exact app, with only its build number and
+# feed URL changed. The new bundle in the DMG stays byte-for-byte intact.
+ditto dist/Turin.app "$app"
+plutil -replace CFBundleVersion -string 0.1.0 "$plist"
+plutil -replace SUFeedURL -string "${url}appcast.xml" "$plist"
+codesign --force --sign - "$app"
+QT_QPA_PLATFORM=offscreen "$exe" --self-check "$work/example.png"
+open -n "$app" --args --agent --editor window --file "$work/example.png"
+wait_for() {
+  local elapsed=0
+  until "$@"; do
+    if ((elapsed >= 90)); then
+      /usr/bin/log show --last 3m --style compact --predicate 'process == "Turin" OR process == "Autoupdate"' | tail -100
+      return 1
+    fi
+    sleep 1
+    elapsed=$((elapsed+1))
+  done
+}
+wait_for grep -q "GET /Turin-$version-arm64.dmg" "$work/http.log"
+old=$(pgrep -x Turin)
+sleep 6
+test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = 0.1.0
+# A second capture toggles the open editor closed, allowing the update.
+"$exe"
+relaunched() {
+  local pid
+  pid=$(pgrep -x Turin) || return 1
+  [[ $pid != "$old" ]] && cmp -s "$plist" dist/Turin.app/Contents/Info.plist
+}
+wait_for relaunched
+codesign --verify --strict --deep "$app"
+kill "$(pgrep -x Turin)"
+echo "Sparkle installed and relaunched Turin $version after the editor closed."

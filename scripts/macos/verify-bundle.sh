@@ -265,6 +265,22 @@ fi
 if ! at_most_15 "$minimum"; then
   problems+="LSMinimumSystemVersion is '$minimum', not 15.0 or earlier"$'\n'
 fi
+sparkle=$app/Contents/Frameworks/Sparkle.framework
+if [[ ! -x $sparkle/Autoupdate || ! -x $sparkle/Updater.app/Contents/MacOS/Updater ]]; then
+  problems+="Missing Sparkle installer or progress app"$'\n'
+fi
+if [[ -n ${TURIN_SPARKLE_PUBLIC_KEY:-} ]]; then
+  if [[ $(plutil -extract SUPublicEDKey raw -o - "$plist") != "$TURIN_SPARKLE_PUBLIC_KEY" ||
+        $(plutil -extract CFBundleVersion raw -o - "$plist") != "$version" ||
+        $(plutil -extract SUFeedURL raw -o - "$plist") != https://allisonmahmood.github.io/turin/appcast.xml ]]; then
+    problems+="Wrong update key, version or feed"$'\n'
+  fi
+  for setting in SUEnableAutomaticChecks SUAutomaticallyUpdate SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
+    if [[ $(plutil -extract "$setting" raw -o - "$plist") != true ]]; then
+      problems+="Missing $setting"$'\n'
+    fi
+  done
+fi
 report 5 "Info.plist names dev.omacap.OmaCap, LSUIElement true, LSMinimumSystemVersion $minimum (version $version)" "$problems"
 
 if ((failed)); then

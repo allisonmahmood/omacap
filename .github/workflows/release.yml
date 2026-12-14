@@ -30,9 +30,12 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       channel: arch
+  macos:
+    needs: validate
+    uses: ./.github/workflows/macos.yml
   draft:
     name: Prepare draft for publication
-    needs: [build, rolling]
+    needs: [build, rolling, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -59,6 +62,8 @@ jobs:
           url=$(gh release view "v$VERSION" --json url --jq .url)
           {
             echo "Draft ready: $url."
-            echo "CI can't record a screen. Before publishing, verify the draft on an Omarchy desktop:"
+            echo "On the signing Mac at the same commit, stage the signed DMG and feed:"
+            echo "\`git switch --detach $GITHUB_SHA && ./scripts/macos/stage-release.sh\`"
+            echo "Then verify and sign on the Omarchy desktop:"
             echo "\`git switch --detach $GITHUB_SHA && ./scripts/verify-release.sh --publish $VERSION\`"
           } >> "$GITHUB_STEP_SUMMARY"

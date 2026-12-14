@@ -77,13 +77,27 @@ mkdir -p "$app/Contents/PlugIns/platforms"
 cp "$qt/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
 "$qt/bin/macdeployqt" "$app" -no-codesign \
   -executable="$app/Contents/PlugIns/platforms/libqoffscreen.dylib"
-# QtNetwork brings TLS and network-information plugins, but Turin opens no connections. No SQL.
+# Sparkle uses Apple's networking stack. Qt needs none of these plugins.
 rm -rf -- "$app/Contents/PlugIns/"{tls,networkinformation,sqldrivers}
 echo "    plugins: $(cd "$app/Contents/PlugIns" && find . -name '*.dylib' | sed 's|^\./||' | sort | tr '\n' ' ')"
 # Qt opens the Cocoa plugin by name at launch: without it the app opens no window anywhere.
 if [[ ! -f $app/Contents/PlugIns/platforms/libqcocoa.dylib ]]; then
   echo "macdeployqt deployed no platforms/libqcocoa.dylib from $qt." >&2
   exit 1
+fi
+
+# macdeployqt only copies part of a non-Qt framework. Keep Sparkle's installer
+# and progress app intact. This app isn't sandboxed and uses neither XPC service.
+sparkle=$app/Contents/Frameworks/Sparkle.framework
+install_name_tool -delete_rpath "$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' "$build/CMakeCache.txt")/sparkle" \
+  "$app/Contents/MacOS/Turin"
+rm -rf -- "$sparkle"
+ditto "$build/sparkle/Sparkle.framework" "$sparkle"
+rm -rf -- "$sparkle/"{Headers,PrivateHeaders,Modules,XPCServices} \
+  "$sparkle/Versions/Current/"{Headers,PrivateHeaders,Modules,XPCServices}
+cp "$build/sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
+if [[ -n ${TURIN_SPARKLE_PUBLIC_KEY:-} ]]; then
+  plutil -insert SUPublicEDKey -string "$TURIN_SPARKLE_PUBLIC_KEY" "$app/Contents/Info.plist"
 fi
 
 # Official Qt is universal; the app is arm64 only, so its copy of Qt need not carry x86_64.
@@ -123,6 +137,8 @@ echo "==> Signing inside-out as $identity"
 while IFS= read -r -d '' library; do
   "${sign[@]}" "$library"
 done < <(find "$app/Contents/PlugIns" "$app/Contents/Frameworks" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+"${sign[@]}" "$sparkle/Versions/Current/Autoupdate"
+"${sign[@]}" "$sparkle/Versions/Current/Updater.app"
 for framework in "$app"/Contents/Frameworks/*.framework; do
   "${sign[@]}" "$framework"
 done

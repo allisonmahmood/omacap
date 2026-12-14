@@ -48,6 +48,21 @@
   <string>15.0</string>
   <key>LSUIElement</key>
   <true/>
+  <!-- Only releases have a SUPublicEDKey. Development builds never start Sparkle. -->
+  <key>SUFeedURL</key>
+  <string>https://allisonmahmood.github.io/turin/appcast.xml</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
+  <key>SUAutomaticallyUpdate</key>
+  <true/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SURequireFeedBundleIdentifier</key>
+  <true/>
+  <key>SUAllowsPackageUpdates</key>
+  <false/>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>

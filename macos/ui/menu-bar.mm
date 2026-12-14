@@ -9,6 +9,7 @@
 #include "chrome-theme.hpp"
 #include "overlay-chrome.hpp"
 #include "screen-permission.hpp"
+#include "updater.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -543,6 +544,7 @@ NSArray *imageTypes() {
   NSMenuItem *_shortcut;
   NSMenuItem *_permission;
   NSOpenPanel *_openPanel;
+  TurinUpdater *_updater;
   QPointer<ShortcutRecorder> _recorder;
 }
 
@@ -562,6 +564,16 @@ NSArray *imageTypes() {
     [menu addItem:NSMenuItem.separatorItem];
     _shortcut = [self add:@"" action:@selector(changeShortcut:) to:menu];
     _permission = [self add:@"" action:@selector(openOnboarding:) to:menu];
+    if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"]) {
+      __weak TurinMenuBar *weakSelf = self;
+      _updater = [[TurinUpdater alloc] initWithMenu:menu
+                                         canRestart:^BOOL {
+                                           TurinMenuBar *bar = weakSelf;
+                                           return bar && bar->_item && !bar->_openPanel &&
+                                                  bar->_actions.canRestart();
+                                         }
+                                      setRestarting:_actions.setRestarting];
+    }
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [self add:@"Quit Turin" action:@selector(quit:) to:menu];
     quit.keyEquivalent = @"q";
@@ -694,6 +706,7 @@ NSArray *imageTypes() {
 }
 
 - (void)remove {
+  _updater = nil;
   if (_recorder)
     delete _recorder.data();
   [_openPanel cancel:nil];
