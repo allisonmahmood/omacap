@@ -12,7 +12,7 @@ NSString *const offeredKey = @"TurinOfferedOpenAtLogin";
 + (instancetype)installedItem {
   // Never register a temporary copy from a disk image, build or App Translocation.
   NSString *path = NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath.path;
-  NSString *userApps = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications/"];
+  NSString *userApps = [NSHomeDirectory() stringByAppendingString:@"/Applications/"];
   if (![path hasPrefix:@"/Applications/"] && ![path hasPrefix:userApps])
     return nil;
   TurinLoginItem *item = [[self alloc] initWithTitle:@"Open at Login"

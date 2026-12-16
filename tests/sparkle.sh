@@ -24,24 +24,28 @@ test "$(plutil -extract SUPublicEDKey raw -o - dist/Turin.app/Contents/Info.plis
 version=$(cat VERSION)
 # Exercise the verifier used on Linux before replacing the versioned URL with loopback.
 python3 scripts/updates/verify-appcast.py dist "$version"
-app=$work/Turin.app
-exe=$app/Contents/MacOS/Turin
-plist=$app/Contents/Info.plist
 url=http://127.0.0.1:8765/
 scripts/macos/appcast.sh "$work/key" "$url"
 mkdir "$work/feed"
 cp "dist/Turin-$version-arm64.dmg" dist/appcast.xml "$work/feed/"
 python3 -u -m http.server 8765 --bind 127.0.0.1 --directory "$work/feed" > "$work/http.log" 2>&1 &
 server=$!
+install_dir=
 cleanup() {
   kill "$server" 2>/dev/null || true
   cat "$work/http.log"
   rm -rf -- "$work"
+  if [[ -n $install_dir ]]; then rm -rf -- "$install_dir"; fi
 }
 trap cleanup EXIT
 
 # Start an older copy of the exact app, with only its build number and
 # feed URL changed. The new bundle in the DMG stays byte-for-byte intact.
+mkdir -p "$HOME/Applications"
+install_dir=$(mktemp -d "$HOME/Applications/turin-update.XXXXXX")
+app=$install_dir/Turin.app
+exe=$app/Contents/MacOS/Turin
+plist=$app/Contents/Info.plist
 ditto dist/Turin.app "$app"
 plutil -replace CFBundleVersion -string 0.1.0 "$plist"
 plutil -replace SUFeedURL -string "${url}appcast.xml" "$plist"
@@ -63,6 +67,10 @@ wait_for grep -q "GET /Turin-$version-arm64.dmg" "$work/http.log"
 old=$(pgrep -x Turin)
 sleep 6
 test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = 0.1.0
+# Opening an image must not prompt. The normal launch after Sparkle installs
+# the new app is the first opportunity to offer Open at Login.
+offered() { [[ $(defaults read dev.omacap.OmaCap TurinOfferedOpenAtLogin 2>/dev/null) == 1 ]]; }
+if offered; then echo "Offered Open at Login during an editor request" >&2; exit 1; fi
 # A second capture toggles the open editor closed, allowing the update.
 "$exe"
 relaunched() {
@@ -71,6 +79,7 @@ relaunched() {
   [[ $pid != "$old" ]] && cmp -s "$plist" dist/Turin.app/Contents/Info.plist
 }
 wait_for relaunched
+wait_for offered
 codesign --verify --strict --deep "$app"
 kill "$(pgrep -x Turin)"
 echo "Sparkle installed and relaunched Turin $version after the editor closed."
