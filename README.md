@@ -20,7 +20,8 @@ Turin runs on Apple silicon with macOS 15 or later. The Mac app includes screens
 
 1. Download the arm64 DMG from the [latest release](https://github.com/allisonmahmood/turin/releases/latest). Release builds are self-signed. On first launch you may need [Open Anyway](https://support.apple.com/en-us/102445) in Privacy & Security.
 2. Quit OmaCap or a previous copy of Turin. Open the disk image, drag **Turin** to **Applications** and launch it.
-3. Allow Screen Recording when prompted, then quit and reopen Turin. Press **⌥⇧4** or choose **Capture Screenshot** from the menu bar. Press **Esc** to cancel.
+3. Choose **Open at Login** to keep your screenshot shortcut ready after you sign in. You can change this anytime from Turin's menu bar icon.
+4. Press **⌥⇧4** or choose **Capture Screenshot** from the menu bar. Allow Screen Recording when prompted, then quit and reopen Turin. Press **⌥⇧4** again to capture or **Esc** to cancel.
 
 Use **Shortcut** in the menu bar to change the capture key. Starting with 0.3.0, releases check GitHub for updates daily while running. Sparkle downloads signed updates and relaunches when Turin is idle. Choose **Check for Updates…** to check manually. Development builds have no automatic updater.
 

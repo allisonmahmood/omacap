@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "macos/**"
+      - "tests/login-item.sh"
       - "tests/sparkle.sh"
       - "scripts/updates/**"
       - "packaging/turin.svg"
@@ -49,6 +50,8 @@ jobs:
       - name: Build, test, package and verify
         # The runner has no signing identity, so the app is signed ad hoc.
         run: ./scripts/macos/package.sh
+      - name: Test Open at Login with a disposable self-signed app
+        run: ./tests/login-item.sh
       - name: Save the development DMG before exercising update signing
         run: mkdir development && cp dist/Turin-*.dmg* development/
       - name: Sign an update with a disposable key

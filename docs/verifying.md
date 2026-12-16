@@ -74,6 +74,8 @@ The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.s
 
 On a GitHub-hosted Mac, `tests/sparkle.sh` packages with a disposable key and exercises an automatic upgrade over loopback. A windowed editor must hold the old app open. After the editor closes, the new bundle must replace it and relaunch. On a developer Mac the script stops after verifying the signed archive and feed. It replaces the local DMG in `dist/`.
 
+The Mac workflow also runs `tests/login-item.sh` on a disposable desktop. It signs a test app with a temporary self-signed certificate and exercises the real Open at Login menu item against macOS. It checks both answers, relaunch after opting out and a change made outside Turin. Keep this test off personal accounts.
+
 On Omarchy stable CI, `tests/pacman-updates.sh` does a fresh install and upgrades the published OmaCap package in a disposable container. It checks the refresh hook and old command, then damages the repository to prove rejection and offline recovery. Never run this script on a host.
 
 ### Headless proof and live proof
@@ -84,6 +86,10 @@ The bundle checks run offscreen. The hosted upgrade test uses a real editor wind
 2. Grants Screen Recording in System Settings, Privacy & Security, then quits and reopens Turin.
 3. Presses the capture shortcut (`⌥⇧4` by default), presses Esc to dismiss the picker, then starts another capture from the menu bar.
 4. Captures a region, opens its preview, adds an annotation, copies and saves it, then opens the saved file.
+
+### Open at Login
+
+Use the signed release in Applications on a test account. Development builds and copies on the disk image skip this feature. Launch Turin normally. Choose **Open at Login**, then check the menu and System Settings → General → Login Items & Extensions. Sign out and back in. Check that Turin starts quietly, the shortcut works and there is only one menu icon. Disable it in System Settings, reopen the menu and check that the checkmark is gone. After the next Sparkle update, confirm Turin respects that choice. Never log someone out to test this.
 
 ### Appearance checks
 

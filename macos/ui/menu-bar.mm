@@ -7,6 +7,7 @@
 
 #include "capture.hpp"
 #include "chrome-theme.hpp"
+#include "login-item.h"
 #include "overlay-chrome.hpp"
 #include "screen-permission.hpp"
 #include "updater.h"
@@ -543,6 +544,7 @@ NSArray *imageTypes() {
   NSMenuItem *_capture;
   NSMenuItem *_shortcut;
   NSMenuItem *_permission;
+  TurinLoginItem *_login;
   NSOpenPanel *_openPanel;
   TurinUpdater *_updater;
   QPointer<ShortcutRecorder> _recorder;
@@ -565,11 +567,15 @@ NSArray *imageTypes() {
     _shortcut = [self add:@"" action:@selector(changeShortcut:) to:menu];
     _permission = [self add:@"" action:@selector(openOnboarding:) to:menu];
     if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"]) {
+      _login = [TurinLoginItem installedItem];
+      if (_login)
+        [menu addItem:_login];
       __weak TurinMenuBar *weakSelf = self;
       _updater = [[TurinUpdater alloc] initWithMenu:menu
                                          canRestart:^BOOL {
                                            TurinMenuBar *bar = weakSelf;
-                                           return bar && bar->_item && !bar->_openPanel &&
+                                           return bar && bar->_item && !NSApp.modalWindow &&
+                                                  !bar->_openPanel &&
                                                   bar->_actions.canRestart();
                                          }
                                       setRestarting:_actions.setRestarting];
@@ -590,8 +596,12 @@ NSArray *imageTypes() {
   return item;
 }
 
-/// The titles that change: the shortcut, and whether Turin may capture.
+- (void)offerOpenAtLogin {
+  [_login offerIfNeeded];
+}
+
 - (void)refresh {
+  [_login refresh];
   showShortcut(_capture, _hotkey);
   const QString shortcut =
       _hotkey.isEmpty() ? u"Shortcut: None (Set…)"_s
@@ -729,6 +739,8 @@ void removeMenuBar() {
 }
 
 } // namespace
+
+void offerOpenAtLogin() { [installed offerOpenAtLogin]; }
 
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey) {
   if (!onCocoa() || installed)
