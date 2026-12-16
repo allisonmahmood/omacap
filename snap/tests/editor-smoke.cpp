@@ -6289,6 +6289,12 @@ bool runOpLogSmoke(QApplication &application, QString &error) {
     return false;
   }
 
+  // Undo and redo queue separate writes. Don't copy the undo state while
+  // the final operation log is still being saved.
+  if (!editor.waitForSnapshot()) {
+    error = QStringLiteral("Redone operation log did not persist");
+    return false;
+  }
   QTemporaryDir directory;
   if (!directory.isValid()) {
     error = QStringLiteral("Could not create op-log reload directory");
@@ -13310,7 +13316,7 @@ int main(int argc, char **argv) {
   }
   if (!runOpLogSmoke(application, snapshotError)) {
     qWarning().noquote() << snapshotError;
-    return 98;
+    return 227;
   }
   if (!runRecentPersistenceSmoke(application, snapshotError)) {
     qWarning().noquote() << snapshotError;
