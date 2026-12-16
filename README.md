@@ -18,7 +18,7 @@ Turin follows your desktop theme on macOS and Omarchy. You can also [choose your
 
 Turin runs on Apple silicon with macOS 15 or later. The Mac app includes screenshots, annotations, text recognition and pins. Scrolling capture and video tools are available on Omarchy.
 
-1. Download the arm64 DMG from the [latest release](https://github.com/allisonmahmood/turin/releases/latest). Until 0.3.0 is published, use a [development build](docs/verifying.md#on-a-mac). Release builds are self-signed. On first launch you may need [Open Anyway](https://support.apple.com/en-us/102445) in Privacy & Security.
+1. Download the arm64 DMG from the [latest release](https://github.com/allisonmahmood/turin/releases/latest). Release builds are self-signed. On first launch you may need [Open Anyway](https://support.apple.com/en-us/102445) in Privacy & Security.
 2. Quit OmaCap or a previous copy of Turin. Open the disk image, drag **Turin** to **Applications** and launch it.
 3. Allow Screen Recording when prompted, then quit and reopen Turin. Press **⌥⇧4** or choose **Capture Screenshot** from the menu bar. Press **Esc** to cancel.
 
@@ -26,7 +26,7 @@ Use **Shortcut** in the menu bar to change the capture key. Starting with 0.3.0,
 
 ### Omarchy
 
-On x86_64 Omarchy, download `install.sh` from the [latest release](https://github.com/allisonmahmood/turin/releases/latest) and run `bash install.sh` as your regular user. Until the first Turin release (0.3.0), [build from source](#build-from-source).
+On x86_64 Omarchy, download [install.sh](https://github.com/allisonmahmood/turin/releases/latest/download/install.sh) and run `bash install.sh` as your regular user.
 
 The installer trusts Turin's signing key in pacman, adds its repository and starts an Omarchy update. Future releases arrive through **Update > Omarchy**. Keep the installer. If the repository is unavailable and blocks system updates, run `bash install.sh --disable` to disconnect it.
 
@@ -34,7 +34,9 @@ Open **Turin** from your application launcher to take a screenshot; its **Record
 
 Upgrading from OmaCap? Accept pacman's offer to remove the old package. Turin keeps your settings and recent captures. Existing keybindings that run `omacap` keep working.
 
-To update a source build, pull the latest changes and rerun `./scripts/package.sh -si`. To uninstall the release, run `bash install.sh --disable` and `sudo pacman -R turin`.
+Already installed a local Turin package with pacman? Run `bash install.sh --enable` once to add the signed repository without reinstalling. The next `omarchy update` picks up any newer release.
+
+To keep updating a [source build](#build-from-source) yourself, pull the latest changes and rerun `./scripts/package.sh -si`. To uninstall the release, run `bash install.sh --disable` and `sudo pacman -R turin`.
 
 ### Bind keys
 
