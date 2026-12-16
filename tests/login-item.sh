@@ -18,10 +18,23 @@ curl -fsSL --retry 3 -o "$work/$archive" \
   "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$archive"
 echo "$sha256  $work/$archive" | shasum -a 256 -c -
 tar -xzf "$work/$archive" -C "$work" --strip-components=1
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Turin Login Test' \
-  -addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=critical,codeSigning' \
-  -addext 'keyUsage=critical,digitalSignature' \
-  -keyout "$work/key" -out "$work/cert" 2>/dev/null
+# Define the same extensions as the release certificate once. Some runner
+# configurations add their own critical CA constraints to `req -x509`.
+cat > "$work/signing.cnf" <<'CERT'
+[req]
+prompt = no
+distinguished_name = subject
+x509_extensions = signing
+[subject]
+CN = Turin Login Test
+[signing]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+subjectKeyIdentifier = hash
+CERT
+openssl req -config "$work/signing.cnf" -x509 -newkey rsa:2048 -nodes -days 1 \
+  -keyout "$work/key" -out "$work/cert"
 
 app=$work/Turin.app
 exe=$app/Contents/MacOS/Turin

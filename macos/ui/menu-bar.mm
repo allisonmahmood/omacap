@@ -737,8 +737,6 @@ void removeMenuBar() {
 
 } // namespace
 
-void offerOpenAtLogin() { [installed.login offerIfNeeded]; }
-
 void dismissLoginOffer() { [installed.login dismissOffer]; }
 
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey) {

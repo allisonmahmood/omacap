@@ -20,7 +20,19 @@ NSString *const offeredKey = @"TurinOfferedOpenAtLogin";
                                       keyEquivalent:@""];
   item.target = item;
   [item refresh];
+  // A zero-delay Qt timer can run before Finder delivers its document.
+  // Wait for AppKit's launch notification, and skip CLI/--agent launches.
+  if (NSProcessInfo.processInfo.arguments.count == 1)
+    [NSNotificationCenter.defaultCenter addObserver:item
+                                           selector:@selector(didFinishLaunching:)
+                                               name:NSApplicationDidFinishLaunchingNotification
+                                             object:NSApp];
   return item;
+}
+
+- (void)didFinishLaunching:(NSNotification *)notification {
+  if (!NSApp.modalWindow)
+    [self offerIfNeeded];
 }
 
 - (void)refresh {
@@ -65,6 +77,9 @@ NSString *const offeredKey = @"TurinOfferedOpenAtLogin";
 }
 
 - (void)dismissOffer {
+  [NSNotificationCenter.defaultCenter removeObserver:self
+                                                  name:NSApplicationDidFinishLaunchingNotification
+                                                object:NSApp];
   [_offer.window orderOut:nil];
   _offer = nil;
 }

@@ -945,14 +945,6 @@ bool AppHost::start() {
   // Finder's open requests reach the application object, and a closed
   // editor's deletion reaches its editor.
   qApp->installEventFilter(this);
-  // A CLI handoff starts --agent. Let it, and Finder opening an image, get
-  // straight to the request without a setup dialog in front of it.
-  if (QCoreApplication::arguments().size() == 1) {
-    QTimer::singleShot(0, this, [this] {
-      if (!quitting_ && !pending_ && !session_.editor && !NSApp.modalWindow)
-        offerOpenAtLogin();
-    });
-  }
   return true;
 }
 
@@ -1113,7 +1105,7 @@ void AppHost::route(const CaptureRequest &request, Completion done,
                     std::shared_ptr<HandoffAnswer> handoff) {
   if (quitting_ || !restartDeadline_.hasExpired())
     return complete(done, std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
-  // A capture or Finder open can arrive after the initial launch invitation.
+  // A Finder open can arrive before AppKit finishes launching.
   dismissLoginOffer();
   if (request.pin)
     return complete(done, openPin(*request.pin));

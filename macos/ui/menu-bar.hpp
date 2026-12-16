@@ -31,6 +31,5 @@ struct MenuBarActions {
 /// `hotkey` as the capture shortcut. GUI thread, once.
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey);
 
-/// Offer once on a normal launch, including the first launch after an update.
-void offerOpenAtLogin();
+/// Cancel a pending or visible invitation before a capture or file open.
 void dismissLoginOffer();
