@@ -8,28 +8,31 @@
 namespace {
 void checkState(TurinLoginItem *item, bool enabled) {
   const auto status = SMAppService.mainAppService.status;
-  const auto expected = enabled ? SMAppServiceStatusEnabled : SMAppServiceStatusNotRegistered;
-  if (status != expected || item.state != (enabled ? NSControlStateValueOn : NSControlStateValueOff)) {
+  const bool matches = enabled ? status == SMAppServiceStatusEnabled
+                               : status == SMAppServiceStatusNotRegistered ||
+                                     status == SMAppServiceStatusNotFound;
+  if (!matches || item.state != (enabled ? NSControlStateValueOn : NSControlStateValueOff)) {
     NSLog(@"Expected enabled=%d, got service=%ld menu=%ld", enabled, (long)status, (long)item.state);
     exit(1);
   }
 }
 
-void answer(TurinLoginItem *item, NSModalResponse response) {
-  __block bool shown = false;
-  [NSRunLoop.mainRunLoop performInModes:@[ NSModalPanelRunLoopMode ] block:^{
-    shown = NSApp.modalWindow != nil;
-    [NSApp stopModalWithCode:response];
-  }];
+void answer(TurinLoginItem *item, bool accept) {
+  checkState(item, false);
   [item offerIfNeeded];
-  if (!shown)
+  NSAlert *prompt = item.offer;
+  if (!prompt.window.visible || NSApp.modalWindow || prompt.buttons.firstObject.keyEquivalent.length)
     exit(1);
+  [prompt.buttons[accept ? 0 : 1] performClick:nil];
+  if (prompt.window.visible || item.offer)
+    exit(1);
+  checkState(item, accept);
 }
 } // namespace
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    alarm(30); // An unexpected second prompt must fail the test.
+    alarm(30);
     [NSApplication sharedApplication];
     [NSApp finishLaunching];
     TurinLoginItem *item = [TurinLoginItem installedItem];
@@ -37,18 +40,23 @@ int main(int argc, char **argv) {
       return 1;
     NSMenu *menu = [[NSMenu alloc] init];
     [menu addItem:item];
+    NSLog(@"Login item test %s, initial status %ld", argv[1],
+          (long)SMAppService.mainAppService.status);
     if (strcmp(argv[1], "decline") == 0) {
-      checkState(item, false);
-      answer(item, NSAlertSecondButtonReturn);
-      checkState(item, false);
+      answer(item, false);
     } else if (strcmp(argv[1], "accept") == 0) {
-      checkState(item, false);
-      answer(item, NSAlertFirstButtonReturn);
+      answer(item, true);
+    } else if (strcmp(argv[1], "updated") == 0) {
+      [item offerIfNeeded];
+      if (item.offer)
+        return 1;
       checkState(item, true);
       [menu performActionForItemAtIndex:0];
       checkState(item, false);
-    } else {
+    } else if (strcmp(argv[1], "relaunch") == 0) {
       [item offerIfNeeded];
+      if (item.offer)
+        return 1;
       checkState(item, false);
       [menu performActionForItemAtIndex:0];
       checkState(item, true);
@@ -57,6 +65,8 @@ int main(int argc, char **argv) {
         return 1;
       [item refresh];
       checkState(item, false);
+    } else {
+      return 1;
     }
   }
 }

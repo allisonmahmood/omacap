@@ -33,3 +33,4 @@ void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey);
 
 /// Offer once on a normal launch, including the first launch after an update.
 void offerOpenAtLogin();
+void dismissLoginOffer();

@@ -45,5 +45,10 @@ codesign --verify --strict "$app"
 "$exe" relaunch
 defaults delete "$id"
 "$exe" accept
+# The next version has a different code signature but the same designated requirement.
+plutil -replace CFBundleVersion -string 9.9.9 "$app/Contents/Info.plist"
+codesign --force --timestamp=none --sign "$identity" "$app"
+codesign --verify --strict "$app"
+"$exe" updated
 "$exe" relaunch
-echo "Open at Login passed both choices, the menu toggle and relaunch after opting out."
+echo "Open at Login passed both choices, a re-signed build, the menu toggle and opt-out."

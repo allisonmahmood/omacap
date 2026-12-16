@@ -33,22 +33,51 @@ NSString *const offeredKey = @"TurinOfferedOpenAtLogin";
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
   if ([defaults boolForKey:offeredKey])
     return;
-  // A manually added login item, even one the user has since disabled, is a choice.
-  [defaults setBool:YES forKey:offeredKey];
-  if (SMAppService.mainAppService.status != SMAppServiceStatusNotRegistered)
+  // A first install can report either NotFound or NotRegistered. Leave
+  // existing registrations alone, including ones disabled in Settings.
+  SMAppServiceStatus status = SMAppService.mainAppService.status;
+  if (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval) {
+    [defaults setBool:YES forKey:offeredKey];
     return;
+  }
 
-  NSAlert *alert = [[NSAlert alloc] init];
-  alert.messageText = @"Open Turin at login?";
-  alert.informativeText = @"Your screenshot shortcut will be ready when you sign in.";
-  [alert addButtonWithTitle:@"Open at Login"];
-  [alert addButtonWithTitle:@"Not Now"].keyEquivalent = @"\033";
-  [NSApp activate];
-  if ([alert runModal] == NSAlertFirstButtonReturn)
+  // Sparkle can relaunch while someone is typing. Show the standard panel
+  // without activating Turin or entering a modal loop over the picker.
+  _offer = [[NSAlert alloc] init];
+  _offer.messageText = @"Open Turin at login?";
+  _offer.informativeText = @"Your screenshot shortcut will be ready when you sign in.";
+  NSButton *accept = [_offer addButtonWithTitle:@"Open at Login"];
+  NSButton *decline = [_offer addButtonWithTitle:@"Not Now"];
+  [_offer layout];
+  accept.keyEquivalent = @"";
+  decline.keyEquivalent = @"\033";
+  for (NSButton *button in _offer.buttons) {
+    button.target = self;
+    button.action = @selector(answerOffer:);
+  }
+  _offer.window.hidesOnDeactivate = NO;
+  [_offer.window center];
+  [_offer.window orderFrontRegardless];
+  if (_offer.window.visible)
+    [defaults setBool:YES forKey:offeredKey];
+  else
+    [self dismissOffer];
+}
+
+- (void)dismissOffer {
+  [_offer.window orderOut:nil];
+  _offer = nil;
+}
+
+- (void)answerOffer:(NSButton *)sender {
+  const bool accepted = sender == _offer.buttons.firstObject;
+  [self dismissOffer];
+  if (accepted)
     [self setLoginEnabled:YES];
 }
 
 - (void)toggleLogin:(id)sender {
+  [self dismissOffer];
   [NSUserDefaults.standardUserDefaults setBool:YES forKey:offeredKey];
   [self setLoginEnabled:self.state != NSControlStateValueOn];
 }
@@ -63,14 +92,10 @@ NSString *const offeredKey = @"TurinOfferedOpenAtLogin";
     [service unregisterAndReturnError:&error];
 
   [self refresh];
-  if (enable && service.status == SMAppServiceStatusRequiresApproval) {
+  if (error)
+    NSLog(@"Could not change Open at Login: %@", error);
+  if (error || (enable && service.status == SMAppServiceStatusRequiresApproval))
     [SMAppService openSystemSettingsLoginItems];
-  } else if (error) {
-    NSAlert *alert = [NSAlert alertWithError:error];
-    alert.messageText = @"Couldn’t change Open at Login";
-    [NSApp activate];
-    [alert runModal];
-  }
 }
 
 @end

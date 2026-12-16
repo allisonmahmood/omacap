@@ -532,6 +532,7 @@ NSArray *imageTypes() {
 
 /// The status item and its menu. GUI thread.
 @interface TurinMenuBar : NSObject <NSMenuDelegate>
+@property(nonatomic, readonly, strong) TurinLoginItem *login;
 - (instancetype)initWithActions:(MenuBarActions)actions hotkey:(QKeySequence)hotkey;
 /// Takes the item off the menu bar and closes what it opened, for good.
 - (void)remove;
@@ -544,7 +545,6 @@ NSArray *imageTypes() {
   NSMenuItem *_capture;
   NSMenuItem *_shortcut;
   NSMenuItem *_permission;
-  TurinLoginItem *_login;
   NSOpenPanel *_openPanel;
   TurinUpdater *_updater;
   QPointer<ShortcutRecorder> _recorder;
@@ -574,8 +574,8 @@ NSArray *imageTypes() {
       _updater = [[TurinUpdater alloc] initWithMenu:menu
                                          canRestart:^BOOL {
                                            TurinMenuBar *bar = weakSelf;
-                                           return bar && bar->_item && !NSApp.modalWindow &&
-                                                  !bar->_openPanel &&
+                                           return bar && bar->_item && !bar->_login.offer &&
+                                                  !NSApp.modalWindow && !bar->_openPanel &&
                                                   bar->_actions.canRestart();
                                          }
                                       setRestarting:_actions.setRestarting];
@@ -594,10 +594,6 @@ NSArray *imageTypes() {
   NSMenuItem *item = [menu addItemWithTitle:title action:action keyEquivalent:@""];
   item.target = self;
   return item;
-}
-
-- (void)offerOpenAtLogin {
-  [_login offerIfNeeded];
 }
 
 - (void)refresh {
@@ -717,6 +713,7 @@ NSArray *imageTypes() {
 
 - (void)remove {
   _updater = nil;
+  [_login dismissOffer];
   if (_recorder)
     delete _recorder.data();
   [_openPanel cancel:nil];
@@ -740,7 +737,9 @@ void removeMenuBar() {
 
 } // namespace
 
-void offerOpenAtLogin() { [installed offerOpenAtLogin]; }
+void offerOpenAtLogin() { [installed.login offerIfNeeded]; }
+
+void dismissLoginOffer() { [installed.login dismissOffer]; }
 
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey) {
   if (!onCocoa() || installed)

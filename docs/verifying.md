@@ -74,7 +74,7 @@ The macOS workflow (`.github/workflows/macos.yml`, not required) runs `package.s
 
 On a GitHub-hosted Mac, `tests/sparkle.sh` packages with a disposable key and exercises an automatic upgrade over loopback. A windowed editor must hold the old app open. After the editor closes, the new bundle must replace it and relaunch. On a developer Mac the script stops after verifying the signed archive and feed. It replaces the local DMG in `dist/`.
 
-The Mac workflow also runs `tests/login-item.sh` on a disposable desktop. It signs a test app with a temporary self-signed certificate and exercises the real Open at Login menu item against macOS. It checks both answers, relaunch after opting out and a change made outside Turin. Keep this test off personal accounts.
+The Mac workflow also runs `tests/login-item.sh` on a disposable desktop. It signs a test app with a temporary self-signed certificate and exercises the real Open at Login menu item against macOS. It checks both answers, a re-signed build, relaunch after opting out and a change made outside Turin. The Sparkle test also checks that the installed app offers Open at Login after the update and still handles an image request. Keep these interactive tests off personal accounts.
 
 On Omarchy stable CI, `tests/pacman-updates.sh` does a fresh install and upgrades the published OmaCap package in a disposable container. It checks the refresh hook and old command, then damages the repository to prove rejection and offline recovery. Never run this script on a host.
 

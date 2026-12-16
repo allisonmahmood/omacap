@@ -80,6 +80,9 @@ relaunched() {
 }
 wait_for relaunched
 wait_for offered
+# An incoming request must still reach the editor while the invitation is up.
+"$exe" --editor window --file "$work/example.png"
+"$exe"
 codesign --verify --strict --deep "$app"
 kill "$(pgrep -x Turin)"
 echo "Sparkle installed and relaunched Turin $version after the editor closed."

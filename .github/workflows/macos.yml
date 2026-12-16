@@ -50,11 +50,13 @@ jobs:
       - name: Build, test, package and verify
         # The runner has no signing identity, so the app is signed ad hoc.
         run: ./scripts/macos/package.sh
+      - name: Save the development DMG before exercising update signing
+        id: development
+        run: mkdir development && cp dist/Turin-*.dmg* development/
       - name: Test Open at Login with a disposable self-signed app
         run: ./tests/login-item.sh
-      - name: Save the development DMG before exercising update signing
-        run: mkdir development && cp dist/Turin-*.dmg* development/
       - name: Sign an update with a disposable key
+        if: ${{ !cancelled() && steps.development.outcome == 'success' }}
         run: ./tests/sparkle.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

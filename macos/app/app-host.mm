@@ -1113,6 +1113,8 @@ void AppHost::route(const CaptureRequest &request, Completion done,
                     std::shared_ptr<HandoffAnswer> handoff) {
   if (quitting_ || !restartDeadline_.hasExpired())
     return complete(done, std::unexpected(CaptureRequestError{u"Turin is quitting"_s, 1}));
+  // A capture or Finder open can arrive after the initial launch invitation.
+  dismissLoginOffer();
   if (request.pin)
     return complete(done, openPin(*request.pin));
   // W between the editors is under way: the editor handing off heard yes
