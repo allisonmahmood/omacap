@@ -21,11 +21,16 @@ void answer(TurinLoginItem *item, bool accept) {
   checkState(item, false);
   [item offerIfNeeded];
   NSAlert *prompt = item.offer;
-  if (!prompt.window.visible || NSApp.modalWindow || prompt.buttons.firstObject.keyEquivalent.length)
+  if (!prompt.window.visible || NSApp.modalWindow || prompt.buttons.firstObject.keyEquivalent.length ||
+      prompt.window.defaultButtonCell) {
+    NSLog(@"Expected a visible, nonmodal offer with no default button, got %@", prompt.window);
     exit(1);
+  }
   [prompt.buttons[accept ? 0 : 1] performClick:nil];
-  if (prompt.window.visible || item.offer)
+  if (prompt.window.visible || item.offer) {
+    NSLog(@"The login offer stayed open after the click");
     exit(1);
+  }
   checkState(item, accept);
 }
 } // namespace

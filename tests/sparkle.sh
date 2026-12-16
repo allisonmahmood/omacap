@@ -51,7 +51,11 @@ plutil -replace CFBundleVersion -string 0.1.0 "$plist"
 plutil -replace SUFeedURL -string "${url}appcast.xml" "$plist"
 codesign --force --sign - "$app"
 QT_QPA_PLATFORM=offscreen "$exe" --self-check "$work/example.png"
-open -n "$app" --args --agent --editor window --file "$work/example.png"
+# Exercise Finder's Open With path. Passing --file would bypass the invitation
+# unconditionally, hiding any race with the initial open-document event.
+mkdir -p "$work/state/omacap"
+printf '[editor]\nmode=window\n' > "$work/state/omacap/omacap.conf"
+open -n -a "$app" --env "OMACAP_STATE_DIR=$work/state" "$work/example.png"
 wait_for() {
   local elapsed=0
   until "$@"; do
