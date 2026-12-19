@@ -9,10 +9,24 @@
 # printed WAYLAND_DISPLAY and HYPRLAND_INSTANCE_SIGNATURE; `grim` captures it.
 set -euo pipefail
 command=${1:?start or stop}
-state=${2:?state directory}
+state=$(realpath -m -- "${2:?state directory}")
 mkdir -p "$state"
+# Identify the child by its private config and display, never by the first
+# new socket. A second compositor can appear or disappear during a test.
+is_child() {
+  local lock=$XDG_RUNTIME_DIR/hypr/$1/hyprland.lock
+  [[ $1 =~ ^[[:alnum:]]+_[0-9]+_[0-9]+$ && $1 != "${HYPRLAND_INSTANCE_SIGNATURE:-}" &&
+     $2 =~ ^wayland-[0-9]+$ && $2 != "${WAYLAND_DISPLAY:-}" && -f $lock ]] || return 1
+  pid=$(head -1 "$lock") || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $(sed -n '2p' "$lock") == "$2" ]] &&
+    grep -zFxq -- "$state/hyprland.lua" "/proc/$pid/cmdline" &&
+    grep -zFxq HYPRLAND_NO_SD_NOTIFY=1 "/proc/$pid/environ" &&
+    ! grep -zq '^NOTIFY_SOCKET=' "/proc/$pid/environ"
+}
 case $command in
 start)
+  # The path goes through both Lua and the compositor's shell.
+  [[ $state =~ ^/[[:alnum:]_./-]+$ && ! -e $state/env ]] || { echo "Use a fresh state path without shell metacharacters" >&2; exit 1; }
   cat >"$state/hyprland.lua" <<'CONF'
 hl.monitor({ output = "", mode = "1600x1000", position = "auto", scale = 1 })
 hl.config({
@@ -20,34 +34,35 @@ hl.config({
     animations = { enabled = false },
 })
 CONF
-  displays() { ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | sort; }
-  instances() { ls "$XDG_RUNTIME_DIR/hypr" | sort; }
-  before_display=$(displays)
-  before_instance=$(instances)
-  hyprctl dispatch "hl.dsp.exec_cmd(\"env -u HYPRLAND_INSTANCE_SIGNATURE Hyprland --config $state/hyprland.lua > $state/hyprland.log 2>&1\", { workspace = \"special:turintest silent\", float = true, size = \"1600 1000\", render_unfocused = true })" >/dev/null
-  display='' instance=''
+  # This command runs inside the host compositor's service. With NotifyAccess=all,
+  # a child's STOPPING=1 on the inherited socket ends the user's graphical session.
+  launch="env -u HYPRLAND_INSTANCE_SIGNATURE -u NOTIFY_SOCKET HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_SD_TARGET=1"
+  hyprctl dispatch "hl.dsp.exec_cmd(\"$launch Hyprland --config $state/hyprland.lua > $state/hyprland.log 2>&1\", { workspace = \"special:turintest silent\", float = true, size = \"1600 1000\", render_unfocused = true })" >/dev/null
   for _ in $(seq 100); do
-    display=$(comm -13 <(echo "$before_display") <(displays) | head -1)
-    instance=$(comm -13 <(echo "$before_instance") <(instances) | head -1)
-    [[ -n $display && -n $instance && -S $XDG_RUNTIME_DIR/hypr/$instance/.socket.sock ]] && break
+    for dir in "$XDG_RUNTIME_DIR"/hypr/*; do
+      [[ -S $dir/.socket.sock && -f $dir/hyprland.lock ]] || continue
+      display=$(sed -n '2p' "$dir/hyprland.lock") || continue
+      instance=${dir##*/}
+      if is_child "$instance" "$display"; then
+        printf 'WAYLAND_DISPLAY=%s\nHYPRLAND_INSTANCE_SIGNATURE=%s\n' "$display" "$instance" | tee "$state/env"
+        exit 0
+      fi
+    done
     sleep 0.1
   done
-  [[ -n $display && -n $instance ]] || { echo "nested Hyprland did not start; see $state/hyprland.log" >&2; exit 1; }
-  printf 'WAYLAND_DISPLAY=%s\nHYPRLAND_INSTANCE_SIGNATURE=%s\n' "$display" "$instance" | tee "$state/env"
+  echo "Could not identify an isolated test compositor; see $state/hyprland.log" >&2
+  exit 1
   ;;
 stop)
   [[ -f $state/env ]] || exit 0
-  # shellcheck disable=SC1091
   instance=$(sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p' "$state/env")
-  # Everything below acts on this name. An empty one would address the live session's Hyprland
-  # and its runtime directory.
-  if [[ ! $instance =~ ^[[:alnum:]]+_[0-9]+_[0-9]+$ ]]; then
-    echo "$state/env names no Hyprland instance; nothing was stopped" >&2
+  display=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$state/env")
+  if ! is_child "$instance" "$display"; then
+    echo "Cannot confirm ownership of the test compositor; nothing was stopped" >&2
     exit 1
   fi
   # Hyprland removes its lock, which holds its pid, when it exits.
   lock=$XDG_RUNTIME_DIR/hypr/$instance/hyprland.lock
-  pid=$(head -1 "$lock" 2>/dev/null || true)
   # Hyprland's Lua configs take `hl.dsp.exit()`; older ones the plain `exit`.
   HYPRLAND_INSTANCE_SIGNATURE=$instance hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 ||
     HYPRLAND_INSTANCE_SIGNATURE=$instance hyprctl dispatch exit >/dev/null 2>&1 || true

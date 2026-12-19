@@ -40,6 +40,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 ## Working on a desktop someone is using
 
 - Record and drive overlays in the nested Hyprland (`scripts/nested-hyprland.sh`, `scripts/nested-portal.sh`), never on the live session. `verify-desktop.sh` does this for you and stops the nested compositor when it ends.
+- Use a disposable desktop for release checks. Older test launchers can log out the entire Omarchy session on exit. The child must run without `NOTIFY_SOCKET` and with Hyprland's systemd integration disabled. Never run an old checkout's launcher on an occupied desktop.
 - After stopping it, `hyprctl instances` lists one instance. A leftover one keeps rendering on a hidden workspace.
 - The camera and microphone are the user's. Turn them on only when asked.
 
@@ -111,4 +112,4 @@ With isolated settings, check that a fresh launch follows the current desktop th
 - Encoders may restamp buffers. `nvh264enc` and every gst-libav encoder start at 1000 hours; `vp8enc` keeps the input's time. Code after an encoder reads capture time from running time (`captured()` in `scripts/capture.py`).
 - The exporter needs Xwayland, and finds it by the socket file `/tmp/.X11-unix/X0`. If that file is gone, every export fails with "No OpenGL context" while the X server is still running. `doctor.sh` detects it and prints the repair.
 - An agent's shell may carry `LD_LIBRARY_PATH` from an AppImage, which breaks system binaries such as `hyprctl`. Unset it.
-- Omarchy stable lags Arch, and desktops run ahead of both. A release is built on stable and must pass on all three, which is why the release workflow also builds on current Arch and the last check runs on a desktop.
+- Omarchy stable lags Arch, and desktops run ahead of both. CI installs the same stable package on both Omarchy stable and current Arch, then checks startup and blurred exports. Rebuilding separately on Arch once hid a startup failure when ONNX Runtime changed its symbol version. The last check runs on a desktop.

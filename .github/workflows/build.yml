@@ -111,8 +111,13 @@ jobs:
             tests/out/export-*.png
 
   install:
-    name: Install and launch in a fresh container
+    name: Install and launch on ${{ matrix.runtime }}
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        # Users keep the stable binary when their system libraries move ahead.
+        runtime: ${{ fromJSON(inputs.channel == 'omarchy-stable' && '["omarchy-stable","arch"]' || '["arch"]') }}
     runs-on: ubuntu-24.04
     container: archlinux:base
     timeout-minutes: 15
@@ -120,12 +125,12 @@ jobs:
       run:
         shell: bash
     env:
-      PACKAGE_CHANNEL: ${{ inputs.channel }}
+      RUNTIME_CHANNEL: ${{ matrix.runtime }}
       EXPECTED_VERSION: ${{ needs.package.outputs.version }}
     steps:
       - name: Set up runtime environment
         run: |
-          if [[ "$PACKAGE_CHANNEL" == omarchy-stable ]]; then
+          if [[ "$RUNTIME_CHANNEL" == omarchy-stable ]]; then
             echo "Server = https://stable-mirror.omarchy.org/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
           fi
           pacman -Syyuu --noconfirm --needed git diffutils
@@ -138,13 +143,13 @@ jobs:
           name: release-assets-${{ inputs.channel }}
           path: dist
       - name: Install only declared runtime dependencies
-        if: inputs.channel != 'omarchy-stable'
+        if: matrix.runtime != 'omarchy-stable'
         run: |
           cd dist
           sha256sum --check SHA256SUMS
           pacman -U --noconfirm ./*.pkg.tar.zst
       - name: Upgrade the published OmaCap through a signed pacman repository
-        if: inputs.channel == 'omarchy-stable'
+        if: matrix.runtime == 'omarchy-stable'
         run: |
           (cd dist && sha256sum --check SHA256SUMS)
           ./tests/pacman-updates.sh
