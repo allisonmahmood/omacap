@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Verifies a draft release on a real Omarchy desktop, and publishes it with --publish.
+# Verifies a draft release on a Hyprland desktop, and publishes it with --publish.
 #
-#   scripts/verify-release.sh [--publish] VERSION
+#   scripts/verify-release.sh [--publish] [--desktop-container NAME] VERSION
 #
 # Downloads the draft's files, checks them, and runs scripts/verify-desktop.sh on the package
 # the release will ship. Run it from a clean checkout of the release's commit, so the tests are
@@ -14,6 +14,12 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
 publish=false
 [[ ${1:-} == --publish ]] && { publish=true; shift; }
+desktop=''
+if [[ ${1:-} == --desktop-container ]]; then
+  desktop=${2:?Pass a running desktop container}
+  [[ $desktop =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || exit 1
+  shift 2
+fi
 version=${1:?the version to verify, e.g. 0.2.1}
 [[ $version == "$(cat VERSION)" && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 tag=v$version
@@ -67,8 +73,31 @@ if [[ $latest != v0.2.2 ]]; then
 fi
 
 package=$assets/turin-$version-1-x86_64.pkg.tar.zst
-"$repo/scripts/verify-desktop.sh" "$package"
+if [[ -n $desktop ]]; then
+  # Only the package crosses to the test desktop. Check its digest and the
+  # test checkout there, and require a fresh report from the same verifier.
+  digest=$(sha256sum "$package" | cut -d' ' -f1)
+  docker exec -i --user tester "$desktop" bash -ec '
+    source "$HOME/desktop.env" </dev/null >&2
+    cd "$HOME/turin"
+    test "$(git rev-parse HEAD)" = "$1"
+    changes=$(git status --porcelain)
+    test -z "$changes"
+    work=$(mktemp -d)
+    trap "rm -rf -- \"$work\"" EXIT
+    cat > "$work/$2"
+    echo "$3  $work/$2" | sha256sum --check >&2
+    rm -f VERIFICATION.txt
+    ./scripts/verify-desktop.sh "$work/$2" >&2
+    cat VERIFICATION.txt
+  ' bash "$commit" "${package##*/}" "$digest" < "$package" > "$evidence"
+  echo "Verified on an isolated Hyprland desktop in a container." >> "$evidence"
+else
+  "$repo/scripts/verify-desktop.sh" "$package"
+fi
 grep -q "^Turin $version " "$evidence"
+grep -Fxq "Source: $commit" "$evidence"
+grep -Fxq "PASS: this build records and exports on this desktop." "$evidence"
 
 if ! $publish; then
   echo "Verified, not published. Run again with --publish."

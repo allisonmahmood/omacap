@@ -40,6 +40,7 @@ Match the change to its row and run the proof before calling it done. CI runs th
 ## Working on a desktop someone is using
 
 - Record and drive overlays in the nested Hyprland (`scripts/nested-hyprland.sh`, `scripts/nested-portal.sh`), never on the live session. `verify-desktop.sh` does this for you and stops the nested compositor when it ends.
+- Use a disposable desktop for release checks. Older test launchers can log out the entire Omarchy session on exit. The child must run without `NOTIFY_SOCKET` and with Hyprland's systemd integration disabled. Never run an old checkout's launcher on an occupied desktop.
 - After stopping it, `hyprctl instances` lists one instance. A leftover one keeps rendering on a hidden workspace.
 - The camera and microphone are the user's. Turn them on only when asked.
 

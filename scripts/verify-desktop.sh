@@ -46,8 +46,9 @@ if [[ $build == *.pkg.tar.zst ]]; then
 else
   turin=$build
 fi
+version=$("$turin" --version)
 {
-  echo "Turin $("$turin" --version) ($(basename "$build")), verified $(date -u +%Y-%m-%dT%H:%MZ)"
+  echo "Turin $version ($(basename "$build")), verified $(date -u +%Y-%m-%dT%H:%MZ)"
   echo "Source: $(git -C "$repo" rev-parse HEAD)$(git -C "$repo" diff --quiet HEAD || echo ', with uncommitted changes')"
   echo "Kernel $(uname -r); GPU: $(lspci 2>/dev/null | grep -E 'VGA|3D' | sed 's/.*: //' | paste -sd ';')"
 } | tee "$report"
