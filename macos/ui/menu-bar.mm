@@ -7,6 +7,7 @@
 
 #include "capture.hpp"
 #include "chrome-theme.hpp"
+#include "login-item.h"
 #include "overlay-chrome.hpp"
 #include "screen-permission.hpp"
 #include "updater.h"
@@ -531,6 +532,7 @@ NSArray *imageTypes() {
 
 /// The status item and its menu. GUI thread.
 @interface TurinMenuBar : NSObject <NSMenuDelegate>
+@property(nonatomic, readonly, strong) TurinLoginItem *login;
 - (instancetype)initWithActions:(MenuBarActions)actions hotkey:(QKeySequence)hotkey;
 /// Takes the item off the menu bar and closes what it opened, for good.
 - (void)remove;
@@ -565,11 +567,15 @@ NSArray *imageTypes() {
     _shortcut = [self add:@"" action:@selector(changeShortcut:) to:menu];
     _permission = [self add:@"" action:@selector(openOnboarding:) to:menu];
     if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"]) {
+      _login = [TurinLoginItem installedItem];
+      if (_login)
+        [menu addItem:_login];
       __weak TurinMenuBar *weakSelf = self;
       _updater = [[TurinUpdater alloc] initWithMenu:menu
                                          canRestart:^BOOL {
                                            TurinMenuBar *bar = weakSelf;
-                                           return bar && bar->_item && !bar->_openPanel &&
+                                           return bar && bar->_item && !bar->_login.offer &&
+                                                  !NSApp.modalWindow && !bar->_openPanel &&
                                                   bar->_actions.canRestart();
                                          }
                                       setRestarting:_actions.setRestarting];
@@ -590,8 +596,8 @@ NSArray *imageTypes() {
   return item;
 }
 
-/// The titles that change: the shortcut, and whether Turin may capture.
 - (void)refresh {
+  [_login refresh];
   showShortcut(_capture, _hotkey);
   const QString shortcut =
       _hotkey.isEmpty() ? u"Shortcut: None (Set…)"_s
@@ -707,6 +713,7 @@ NSArray *imageTypes() {
 
 - (void)remove {
   _updater = nil;
+  [_login dismissOffer];
   if (_recorder)
     delete _recorder.data();
   [_openPanel cancel:nil];
@@ -729,6 +736,8 @@ void removeMenuBar() {
 }
 
 } // namespace
+
+void dismissLoginOffer() { [installed.login dismissOffer]; }
 
 void installMenuBar(MenuBarActions actions, const QKeySequence &hotkey) {
   if (!onCocoa() || installed)

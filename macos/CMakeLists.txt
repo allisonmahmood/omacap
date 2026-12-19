@@ -10,6 +10,8 @@ FetchContent_MakeAvailable(sparkle)
 # The app's AppKit UI. turin-mac-tests links it too: toast.mm sends the
 # notifications shared code asks for.
 add_library(turin-mac-ui STATIC
+  ui/login-item.h
+  ui/login-item.mm
   ui/menu-bar.hpp
   ui/menu-bar.mm
   ui/onboarding.hpp
@@ -24,7 +26,10 @@ add_library(turin-mac-ui STATIC
 target_include_directories(turin-mac-ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ui")
 target_compile_options(turin-mac-ui PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(turin-mac-ui PUBLIC omasnap-core Qt6::Widgets "-framework AppKit")
-target_link_libraries(turin-mac-ui PRIVATE "${sparkle_SOURCE_DIR}/Sparkle.framework")
+target_link_libraries(turin-mac-ui PRIVATE
+  "-framework ServiceManagement"
+  "${sparkle_SOURCE_DIR}/Sparkle.framework"
+)
 
 # Finder and the permission window share the Linux desktop icon.
 set(icon_svg "${PROJECT_SOURCE_DIR}/packaging/turin.svg")
