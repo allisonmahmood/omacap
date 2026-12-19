@@ -39,3 +39,14 @@ for kind in mp4 gif; do
     XDG_CACHE_HOME="$test_state/cache" XDG_RUNTIME_DIR="$test_state/runtime" LIBGL_ALWAYS_SOFTWARE=1 \
     dbus-run-session -- xvfb-run -a "$repo/tests/packaged-export.sh" /usr/bin/turin "$test_state/export" "$kind"
 done
+
+# Hide the blur API for one process. A requested blur must fail explicitly,
+# without crashing Turin or silently exporting the original background.
+ln -s /usr/lib/libc.so.6 "$test_state/libonnxruntime.so.1"
+status=0
+LD_LIBRARY_PATH="$test_state" QT_QPA_PLATFORM=offscreen QSG_RHI_BACKEND=opengl QT_QUICK_BACKEND=rhi \
+  LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a timeout 30 /usr/bin/turin \
+  --export "$test_state/export/export.json" > "$test_state/error.log" 2>&1 || status=$?
+cat "$test_state/error.log"
+test "$status" -eq 1
+grep -q '"event":"error".*ONNX Runtime' "$test_state/error.log"

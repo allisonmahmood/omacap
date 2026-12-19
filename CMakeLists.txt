@@ -39,7 +39,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
 # The capture overlay and the recording chrome are layer-shell surfaces.
 find_package(LayerShellQt REQUIRED)
 # Runs the model that finds the person in camera frames (src/background-blur.*).
-find_package(onnxruntime REQUIRED)
+find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime REQUIRED)
 
 # Contracts between the capture overlay and the video process.
 add_library(turin-ipc STATIC
@@ -77,7 +77,7 @@ target_compile_options(turin-video PRIVATE -Wall -Wextra)
 target_link_libraries(turin-video PUBLIC turin-ipc omasnap-core
   Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
   Qt6::Multimedia Qt6::OpenGL Qt6::Network)
-target_link_libraries(turin-video PRIVATE onnxruntime::onnxruntime)
+target_include_directories(turin-video SYSTEM PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
 
 qt_add_executable(turin
   src/main.cpp

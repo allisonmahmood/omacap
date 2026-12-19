@@ -1,10 +1,12 @@
 #include "background-blur.h"
 #include <QFile>
+#include <QLibrary>
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <onnxruntime_cxx_api.h>
 #include <stdexcept>
+#define ORT_API_MANUAL_INIT
+#include <onnxruntime_cxx_api.h>
 namespace {
 // The model takes and gives a square of this side, whatever the frame's shape.
 constexpr int side = 256;
@@ -42,10 +44,20 @@ void boxBlur(float *values, int count, int width, float radius, std::vector<floa
 }
 } // namespace
 struct BackgroundBlur::Model {
-    Ort::Session session{nullptr};
-    std::string input, output;
-    Model() {
-        static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "turin");
+    static Ort::Session loadSession() {
+        // Arch versions the entry point per release, even when the new runtime still
+        // supports our API. Resolve it once on first blur so upgrades don't block startup.
+        static Ort::Env env = [] {
+            const auto getBase = reinterpret_cast<decltype(&OrtGetApiBase)>(
+                QLibrary::resolve(QStringLiteral("libonnxruntime.so.1"), "OrtGetApiBase"));
+            if (!getBase)
+                throw std::runtime_error("Could not load ONNX Runtime for camera blur");
+            const OrtApi *api = getBase()->GetApi(ORT_API_VERSION);
+            if (!api)
+                throw std::runtime_error("ONNX Runtime is too old for camera blur");
+            Ort::InitApi(api);
+            return Ort::Env(ORT_LOGGING_LEVEL_WARNING, "turin");
+        }();
         QFile file(":/models/person.onnx");
         if (!file.open(QIODevice::ReadOnly))
             throw std::runtime_error("The person model is missing");
@@ -54,7 +66,12 @@ struct BackgroundBlur::Model {
         // On the calling thread: about 3 ms a frame, and no idle pool beside the editor.
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
-        session = Ort::Session(env, bytes.constData(), size_t(bytes.size()), options);
+        return Ort::Session(env, bytes.constData(), size_t(bytes.size()), options);
+    }
+    // Even an empty Session calls the API in its destructor. Initialize the API first.
+    Ort::Session session = loadSession();
+    std::string input, output;
+    Model() {
         Ort::AllocatorWithDefaultOptions allocator;
         input = session.GetInputNameAllocated(0, allocator).get();
         output = session.GetOutputNameAllocated(0, allocator).get();
